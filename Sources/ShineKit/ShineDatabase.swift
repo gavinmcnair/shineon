@@ -1,0 +1,311 @@
+import CryptoKit
+import Foundation
+import SQLite3
+
+public struct DatabaseError: Error, CustomStringConvertible {
+    public let description: String
+}
+
+/// Everything stored for one tracker.
+public struct HistorySummary: Equatable, Sendable {
+    public let first: Date
+    public let last: Date
+    public let days: Int
+    public let steps: Int
+}
+
+/// All local storage: registered trackers, minute-by-minute activity, and every
+/// downloaded file exactly as received.
+public final class ShineDatabase: @unchecked Sendable {
+    public static var dataDirectory: URL {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("shineon", isDirectory: true)
+    }
+
+    private enum Value {
+        case int(Int64), real(Double), text(String), blob(Data), null
+    }
+
+    private let lock = NSRecursiveLock()
+    private var handle: OpaquePointer?
+
+    public init(url: URL = ShineDatabase.dataDirectory.appendingPathComponent("shineon.sqlite"))
+        throws {
+        try FileManager.default.createDirectory(
+            at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        guard sqlite3_open(url.path, &handle) == SQLITE_OK else { throw lastError() }
+        sqlite3_busy_timeout(handle, 5000)
+        try run("""
+            CREATE TABLE IF NOT EXISTS devices (
+                serial TEXT PRIMARY KEY, nickname TEXT NOT NULL, model TEXT, firmware TEXT,
+                hardware TEXT, last_seen REAL, clock_set REAL, clock_zone TEXT,
+                battery INTEGER, goal_points INTEGER,
+                current_points INTEGER, files_on_device INTEGER, data_through REAL,
+                problem TEXT)
+            """)
+        try run("""
+            CREATE TABLE IF NOT EXISTS activity (
+                serial TEXT NOT NULL, minute INTEGER NOT NULL, steps INTEGER NOT NULL,
+                points INTEGER NOT NULL, PRIMARY KEY (serial, minute))
+            """)
+        try run("""
+            CREATE TABLE IF NOT EXISTS raw_files (
+                serial TEXT NOT NULL, sha256 TEXT NOT NULL, downloaded REAL NOT NULL,
+                data BLOB NOT NULL, PRIMARY KEY (serial, sha256))
+            """)
+        try run("""
+            CREATE TABLE IF NOT EXISTS watch_settings (
+                serial TEXT PRIMARY KEY, goal INTEGER, tap_display INTEGER,
+                triple_tap INTEGER, pending INTEGER NOT NULL DEFAULT 0)
+            """)
+    }
+
+    deinit { sqlite3_close(handle) }
+
+    // MARK: - Devices
+
+    public func devices() throws -> [DeviceRecord] {
+        try run("""
+            SELECT serial, nickname, model, firmware, hardware, last_seen, clock_set,
+                clock_zone, battery, goal_points, current_points,
+                files_on_device, data_through, problem
+            FROM devices ORDER BY rowid
+            """).map { row in
+            func text(_ i: Int) -> String? { if case .text(let v) = row[i] { return v }; return nil }
+            func int(_ i: Int) -> Int? { if case .int(let v) = row[i] { return Int(v) }; return nil }
+            func date(_ i: Int) -> Date? {
+                if case .real(let v) = row[i] { return Date(timeIntervalSince1970: v) }
+                return nil
+            }
+            var d = DeviceRecord(serial: text(0) ?? "")
+            d.nickname = text(1) ?? d.nickname
+            d.model = text(2); d.firmware = text(3); d.hardware = text(4)
+            d.lastSeen = date(5); d.clockSet = date(6); d.clockZone = text(7)
+            d.battery = int(8); d.goalPoints = int(9); d.currentPoints = int(10)
+            d.filesOnDevice = int(11); d.dataThrough = date(12); d.problem = text(13)
+            return d
+        }
+    }
+
+    public func save(_ d: DeviceRecord) throws {
+        func text(_ v: String?) -> Value { v.map(Value.text) ?? .null }
+        func int(_ v: Int?) -> Value { v.map { .int(Int64($0)) } ?? .null }
+        func date(_ v: Date?) -> Value { v.map { .real($0.timeIntervalSince1970) } ?? .null }
+        // Upsert, so a device keeps its place in the list.
+        try run("""
+            INSERT INTO devices (serial, nickname, model, firmware, hardware, last_seen,
+                clock_set, clock_zone, battery, goal_points, current_points,
+                files_on_device, data_through, problem)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            ON CONFLICT(serial) DO UPDATE SET nickname=excluded.nickname,
+                model=excluded.model, firmware=excluded.firmware, hardware=excluded.hardware,
+                last_seen=excluded.last_seen, clock_set=excluded.clock_set,
+                clock_zone=excluded.clock_zone, battery=excluded.battery,
+                goal_points=excluded.goal_points,
+                current_points=excluded.current_points,
+                files_on_device=excluded.files_on_device,
+                data_through=excluded.data_through, problem=excluded.problem
+            """, [
+            .text(d.serial), .text(d.nickname), text(d.model), text(d.firmware), text(d.hardware),
+            date(d.lastSeen), date(d.clockSet), text(d.clockZone), int(d.battery),
+            int(d.goalPoints), int(d.currentPoints),
+            int(d.filesOnDevice), date(d.dataThrough), text(d.problem),
+        ])
+    }
+
+    /// Unregisters a tracker. Its downloaded activity is kept.
+    public func forget(serial: String) throws {
+        try run("DELETE FROM devices WHERE serial = ?", [.text(serial)])
+    }
+
+    // MARK: - Watch settings
+
+    public func settings(serial: String) throws -> WatchSettings {
+        var settings = WatchSettings()
+        guard let row = try run(
+            "SELECT goal, tap_display, triple_tap, pending FROM watch_settings WHERE serial = ?",
+            [.text(serial)]).first else { return settings }
+        func int(_ i: Int) -> Int? { if case .int(let v) = row[i] { return Int(v) }; return nil }
+        settings.goal = int(0)
+        settings.tapDisplay = int(1).flatMap(TapDisplay.init(rawValue:))
+        settings.tripleTap = int(2).map { $0 != 0 }
+        settings.pending = int(3) == 1
+        return settings
+    }
+
+    /// Records a choice made here, to be written at the next sync.
+    public func choose(_ settings: WatchSettings, serial: String) throws {
+        try store(settings, pending: true, serial: serial)
+    }
+
+    /// Records what the tracker holds after a sync that started from `wanted`. A
+    /// choice changed in the meantime is left pending.
+    public func confirm(_ wanted: WatchSettings, held: WatchSettings, serial: String) throws {
+        lock.lock()
+        defer { lock.unlock() }
+        guard try settings(serial: serial) == wanted else { return }
+        try store(held, pending: false, serial: serial)
+    }
+
+    private func store(_ s: WatchSettings, pending: Bool, serial: String) throws {
+        func int(_ v: Int?) -> Value { v.map { .int(Int64($0)) } ?? .null }
+        try run("INSERT OR REPLACE INTO watch_settings VALUES (?,?,?,?,?)", [
+            .text(serial), int(s.goal), int(s.tapDisplay?.rawValue),
+            int(s.tripleTap.map { $0 ? 1 : 0 }), .int(pending ? 1 : 0),
+        ])
+    }
+
+    // MARK: - Activity
+
+    public func saveRawFile(_ data: Data, serial: String) throws {
+        try run("INSERT OR IGNORE INTO raw_files VALUES (?,?,?,?)", [
+            .text(serial), .text(Self.digest(data)), .real(Date().timeIntervalSince1970),
+            .blob(data),
+        ])
+    }
+
+    public func hasRawFile(_ data: Data, serial: String) throws -> Bool {
+        try !run("SELECT 1 FROM raw_files WHERE serial = ? AND sha256 = ?",
+                 [.text(serial), .text(Self.digest(data))]).isEmpty
+    }
+
+    /// Not CRC-32: each file ends in its own CRC, so the CRC of any whole valid
+    /// file is the same constant.
+    private static func digest(_ data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// Keyed by minute, so downloading the same file again changes nothing.
+    public func merge(_ minutes: [ActivityMinute], serial: String) throws {
+        lock.lock()
+        defer { lock.unlock() }
+        try run("BEGIN")
+        do {
+            for m in minutes {
+                try run("INSERT OR REPLACE INTO activity VALUES (?,?,?,?)", [
+                    .text(serial), .int(Int64(m.start.timeIntervalSince1970) / 60),
+                    .int(Int64(m.steps)), .int(Int64(m.points)),
+                ])
+            }
+            try run("COMMIT")
+        } catch {
+            _ = try? run("ROLLBACK")
+            throw error
+        }
+    }
+
+    public func history(serial: String) throws -> HistorySummary? {
+        let row = try run("""
+            SELECT MIN(minute), MAX(minute),
+                COUNT(DISTINCT date(minute * 60, 'unixepoch', 'localtime')), SUM(steps)
+            FROM activity WHERE serial = ?
+            """, [.text(serial)]).first
+        guard let row, case .int(let first) = row[0], case .int(let last) = row[1],
+              case .int(let days) = row[2], case .int(let steps) = row[3] else { return nil }
+        return HistorySummary(
+            first: Date(timeIntervalSince1970: Double(first * 60)),
+            last: Date(timeIntervalSince1970: Double(last * 60)),
+            days: Int(days), steps: Int(steps))
+    }
+
+    /// Steps in each hour, day or month of `interval` that has data, in local time.
+    public func steps(
+        serial: String, in interval: DateInterval, by bucket: Calendar.Component
+    ) throws -> [StepsBucket] {
+        let pattern: String
+        switch bucket {
+        case .hour: pattern = "%Y-%m-%d %H"
+        case .month: pattern = "%Y-%m-01 00"
+        default: pattern = "%Y-%m-%d 00"
+        }
+        let rows = try run("""
+            SELECT strftime(?, minute * 60, 'unixepoch', 'localtime') AS slot, SUM(steps)
+            FROM activity WHERE serial = ? AND minute >= ? AND minute < ?
+            GROUP BY slot ORDER BY slot
+            """, [
+            .text(pattern), .text(serial),
+            .int(Int64(interval.start.timeIntervalSince1970) / 60),
+            .int(Int64(interval.end.timeIntervalSince1970) / 60),
+        ])
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd HH"
+        return rows.compactMap { row in
+            guard case .text(let text) = row[0], case .int(let steps) = row[1],
+                  let start = formatter.date(from: text) else { return nil }
+            return StepsBucket(start: start, steps: Int(steps))
+        }
+    }
+
+    /// The closest time with data before `date`, or at or after it.
+    public func dataTime(serial: String, before date: Date) throws -> Date? {
+        try edge("SELECT MAX(minute) FROM activity WHERE serial = ? AND minute < ?", serial, date)
+    }
+
+    public func dataTime(serial: String, from date: Date) throws -> Date? {
+        try edge("SELECT MIN(minute) FROM activity WHERE serial = ? AND minute >= ?", serial, date)
+    }
+
+    private func edge(_ sql: String, _ serial: String, _ date: Date) throws -> Date? {
+        let rows = try run(sql, [.text(serial), .int(Int64(date.timeIntervalSince1970) / 60)])
+        guard case .int(let minute)? = rows.first?.first else { return nil }
+        return Date(timeIntervalSince1970: Double(minute * 60))
+    }
+
+    /// Writes a consistent copy of the whole database to a new file.
+    public func backup(to url: URL) throws {
+        try FileManager.default.createDirectory(
+            at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try run("VACUUM INTO ?", [.text(url.path)])
+    }
+
+    // MARK: - SQLite
+
+    private func lastError() -> DatabaseError {
+        DatabaseError(description: "SQLite: " + String(cString: sqlite3_errmsg(handle)))
+    }
+
+    @discardableResult
+    private func run(_ sql: String, _ bindings: [Value] = []) throws -> [[Value]] {
+        lock.lock()
+        defer { lock.unlock() }
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(handle, sql, -1, &statement, nil) == SQLITE_OK else {
+            throw lastError()
+        }
+        defer { sqlite3_finalize(statement) }
+        let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+        for (offset, value) in bindings.enumerated() {
+            let i = Int32(offset + 1)
+            let status: Int32
+            switch value {
+            case .int(let v): status = sqlite3_bind_int64(statement, i, v)
+            case .real(let v): status = sqlite3_bind_double(statement, i, v)
+            case .text(let v): status = sqlite3_bind_text(statement, i, v, -1, transient)
+            case .blob(let v):
+                status = v.withUnsafeBytes {
+                    sqlite3_bind_blob(statement, i, $0.baseAddress, Int32(v.count), transient)
+                }
+            case .null: status = sqlite3_bind_null(statement, i)
+            }
+            guard status == SQLITE_OK else { throw lastError() }
+        }
+        var rows: [[Value]] = []
+        while true {
+            switch sqlite3_step(statement) {
+            case SQLITE_DONE: return rows
+            case SQLITE_ROW:
+                rows.append((0..<sqlite3_column_count(statement)).map { column in
+                    switch sqlite3_column_type(statement, column) {
+                    case SQLITE_INTEGER: return .int(sqlite3_column_int64(statement, column))
+                    case SQLITE_FLOAT: return .real(sqlite3_column_double(statement, column))
+                    case SQLITE_TEXT:
+                        return .text(String(cString: sqlite3_column_text(statement, column)))
+                    default: return .null // blobs are never selected
+                    }
+                })
+            default: throw lastError()
+            }
+        }
+    }
+}

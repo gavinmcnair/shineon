@@ -1,0 +1,75 @@
+import Foundation
+
+public struct ActivityMinute: Equatable, Sendable {
+    public var start: Date
+    public var steps: Int
+    public var points: Int
+}
+
+/// Header: [0]=u16 handle, [2]=u16 format, [4]=u32 length, [8]=u32 start seconds,
+/// [12]=u16 ms, [14]=i16 tz minutes. Records follow; the last 4 bytes are a CRC-32
+/// of everything before them.
+public struct ActivityFile: Equatable, Sendable {
+    public let start: Date
+    public let offsetMinutes: Int
+    public let minutes: [ActivityMinute]
+
+    public enum Failure: Error, Equatable {
+        case tooShort, badLength, badCRC
+        case unknownFormat(Int)
+        case badRecord(offset: Int)
+    }
+
+    public init(data: Data) throws {
+        let b = [UInt8](data)
+        guard b.count >= 20 else { throw Failure.tooShort }
+        guard Int(b.u32(4)) == b.count else { throw Failure.badLength }
+        let end = b.count - 4
+        guard crc32(b[0..<end]) == b.u32(end) else { throw Failure.badCRC }
+        let format = Int(b.u16(2))
+        guard format == 0x11 || format == 0x12 else { throw Failure.unknownFormat(format) }
+
+        start = Date(timeIntervalSince1970: Double(b.u32(8)) + Double(b.u16(12)) / 1000)
+        offsetMinutes = Int(Int16(bitPattern: b.u16(14)))
+
+        var minutes: [ActivityMinute] = []
+        var time = start
+        var i = 16
+        func minute(steps: Int, points: Int) {
+            minutes.append(ActivityMinute(start: time, steps: steps, points: points))
+            time += 60
+        }
+        while i < end {
+            let marker = b[i]
+            let length: Int
+            switch marker {
+            case 204: length = 10
+            case 205, 209, 220: length = 6
+            case 206, 208: length = 4
+            default: length = 2
+            }
+            guard i + length <= end, marker != 208, marker != 209 else {
+                throw Failure.badRecord(offset: i)
+            }
+            switch marker {
+            case 0..<200: // one minute
+                if format == 0x12, marker & 1 == 1 {
+                    minute(steps: Int(marker & 0x0e), points: Int(b[i + 1] & 0x03))
+                } else {
+                    minute(steps: Int(marker), points: Int(b[i + 1]))
+                }
+            case 200, 201: // gap of b[i+1] minutes
+                guard (1...253).contains(b[i + 1]) else { throw Failure.badRecord(offset: i) }
+                time += 60 * Double(b[i + 1])
+            case 204: // clock was changed: [2..5]=new time
+                time = Date(timeIntervalSince1970: Double(b.u32(i + 2)))
+            case 220: // minute with wide counters
+                minute(steps: Int(b.u16(i + 2)), points: Int(b.u16(i + 4)))
+            default:
+                break // taps, sessions and unknown markers
+            }
+            i += length
+        }
+        self.minutes = minutes
+    }
+}

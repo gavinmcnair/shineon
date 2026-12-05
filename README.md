@@ -1,0 +1,36 @@
+# shineon
+
+A macOS menu bar companion for original Misfit Shine activity trackers. No cloud:
+everything stays on this Mac, in
+`~/Library/Application Support/shineon/shineon.sqlite`.
+
+## Run
+
+    ./scripts/build-app.sh && open build/Shine.app
+
+Click the menu bar icon, open settings (the gear), choose **Add a Shine**, tap the
+tracker, and register it. The pencil beside a name renames it.
+The graph shows steps by day, week, month, year or forever.
+**Sync now** also makes the tracker play an animation; background syncs are silent.
+
+## Command line
+
+    swift run shined discover   # dump the GATT table
+    swift run shined sync       # set the time and download data from the next Shine
+    swift run shined time       # read the watch clock without changing it
+    swift run shined lights     # play each light pattern and report which are accepted
+    swift test
+
+## Status
+
+Tested on a Shine with firmware `SH0.1.3x`: setting the clock, turning on the clock
+display (without which a tap shows no time), reading battery,
+goal and points, downloading activity files and erasing them.
+
+When 10 files have built up on a tracker, a sync erases all but the oldest, after
+confirming each one is stored byte for byte. Erase removes the newest file first.
+
+On `SH0.1.3x` only the sync animation of those light patterns is accepted.
+
+Protocol details come from disassembly of Misfit's Android SDK
+(<https://github.com/codlab/misfit-sdk>) and static analysis of the official app 2.20.1; see `Sources/ShineKit/Protocol.swift`.

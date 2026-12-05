@@ -1,0 +1,84 @@
+import ShineKit
+import SwiftUI
+
+struct HomeView: View {
+    @ObservedObject var daemon: SyncDaemon
+    let device: DeviceRecord
+    @State private var period = Period.day
+    @State private var anchor = Date()
+
+    var body: some View {
+        let buckets = daemon.steps(device.serial, period, containing: anchor)
+        VStack(spacing: 10) {
+            HStack(spacing: 14) {
+                GoalRing(progress: progress)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(stepsTitle).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    Text(buckets.reduce(0) { $0 + $1.steps }.formatted())
+                        .font(.system(size: 34, weight: .bold, design: .rounded))
+                        .foregroundStyle(Theme.accent)
+                    Text(goalText).font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 0)
+            }
+            .card(tint: Theme.violet)
+
+            StepsChart(daemon: daemon, serial: device.serial, buckets: buckets,
+                       period: $period, anchor: $anchor)
+
+            if let problem = device.problem {
+                Text(problem).font(.caption).foregroundStyle(.orange)
+            }
+        }
+    }
+
+    /// Today's share of the goal, from the tracker's own counter. Nil unless it was
+    /// read today.
+    private var progress: Double? {
+        guard let seen = device.lastSeen, Calendar.current.isDateInToday(seen),
+              let points = device.currentPoints, let goal = device.goalPoints, goal > 0
+        else { return nil }
+        return Double(points) / Double(goal)
+    }
+
+    private var goalText: String {
+        guard progress != nil, let points = device.currentPoints, let goal = device.goalPoints
+        else { return "No goal reading yet today" }
+        return "\(Points.shown(points)) of "
+            + "\(Points.shown(goal).formatted()) points today"
+    }
+
+    /// Follows the graph's selection; "today" only while today is what's shown.
+    private var stepsTitle: String {
+        switch period {
+        case .forever: return "Steps ∞"
+        case .day: return Calendar.current.isDateInToday(anchor) ? "Steps today" : "Steps day"
+        default: return "Steps \(period.rawValue.lowercased())"
+        }
+    }
+
+}
+
+/// The Shine's face: twelve lights that fill as the day's goal is approached.
+struct GoalRing: View {
+    let progress: Double?
+
+    var body: some View {
+        let lit = Int(((progress ?? 0) * 12).rounded(.down))
+        ZStack {
+            ForEach(0..<12, id: \.self) { hour in
+                Circle()
+                    .fill(hour < lit ? AnyShapeStyle(Theme.accent)
+                          : AnyShapeStyle(Color.primary.opacity(0.14)))
+                    .frame(width: 8, height: 8)
+                    .offset(y: -32)
+                    .rotationEffect(.degrees(Double(hour) * 30))
+            }
+            Text(progress.map { "\(Int(($0 * 100).rounded(.down)))%" } ?? "–")
+                .font(.system(.callout, design: .rounded).weight(.semibold))
+        }
+        .frame(width: 76, height: 76)
+        .accessibilityElement()
+        .accessibilityLabel("Goal progress")
+    }
+}
