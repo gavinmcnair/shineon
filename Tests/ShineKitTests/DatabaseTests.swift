@@ -1,3 +1,4 @@
+import SQLite3
 import XCTest
 @testable import ShineKit
 
@@ -76,5 +77,33 @@ final class DatabaseTests: XCTestCase {
         let wanted = try db.settings(serial: "A")
         try db.confirm(wanted, held: choice, serial: "A")
         XCTAssertFalse(try db.settings(serial: "A").pending)
+    }
+
+    func testSplitMinuteAddsUpAndRedownloadDoesNot() throws {
+        let db = try ShineDatabase(url: folder.appendingPathComponent("split.sqlite"))
+        let noon = Calendar.current.startOfDay(for: Date()).addingTimeInterval(12 * 3600)
+        let first = ActivityMinute(start: noon + 55.9, steps: 3, points: 1)
+        let rest = ActivityMinute(start: noon + 55.7, steps: 4, points: 1)
+        try db.merge([first], serial: "A")
+        try db.merge([rest], serial: "A")
+        try db.merge([first], serial: "A")
+        XCTAssertEqual(try db.history(serial: "A")?.steps, 7)
+    }
+
+    func testRebuildsActivityFromRawFiles() throws {
+        let url = folder.appendingPathComponent("migrate.sqlite")
+        var file = Data([0x01, 0x01, 0x12, 0x00])
+        file.append(littleEndian: UInt32(22))
+        file.append(littleEndian: UInt32(1_000_000))
+        file.append(contentsOf: [0, 0, 0, 0, 10, 3])
+        file.append(littleEndian: crc32(file))
+        try ShineDatabase(url: url).saveRawFile(file, serial: "A")
+
+        var handle: OpaquePointer?
+        XCTAssertEqual(sqlite3_open(url.path, &handle), SQLITE_OK)
+        XCTAssertEqual(sqlite3_exec(handle, "PRAGMA user_version = 1", nil, nil, nil), SQLITE_OK)
+        sqlite3_close(handle)
+
+        XCTAssertEqual(try ShineDatabase(url: url).history(serial: "A")?.steps, 10)
     }
 }

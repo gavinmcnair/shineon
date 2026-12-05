@@ -84,6 +84,10 @@ public struct ShineSession {
         let drift = before.date.timeIntervalSinceNow
         log("Watch clock was \(before.date) offset \(before.offsetMinutes) min "
             + "(\(Int(drift))s from this Mac)")
+        // Leave a clock that is already right alone.
+        if shift == 0, abs(drift) < 2, before.offsetMinutes == timeZone.secondsFromGMT() / 60 {
+            return drift
+        }
         try await send(ShineCommand.setTime(Date() + shift, timeZone: timeZone), to: command)
         let after = try await time()
         let expected = timeZone.secondsFromGMT() / 60

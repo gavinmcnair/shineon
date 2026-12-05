@@ -44,11 +44,6 @@ public final class ShineDatabase: @unchecked Sendable {
                 problem TEXT)
             """)
         try run("""
-            CREATE TABLE IF NOT EXISTS activity (
-                serial TEXT NOT NULL, minute INTEGER NOT NULL, steps INTEGER NOT NULL,
-                points INTEGER NOT NULL, PRIMARY KEY (serial, minute))
-            """)
-        try run("""
             CREATE TABLE IF NOT EXISTS raw_files (
                 serial TEXT NOT NULL, sha256 TEXT NOT NULL, downloaded REAL NOT NULL,
                 data BLOB NOT NULL, PRIMARY KEY (serial, sha256))
@@ -58,9 +53,67 @@ public final class ShineDatabase: @unchecked Sendable {
                 serial TEXT PRIMARY KEY, goal INTEGER, tap_display INTEGER,
                 triple_tap INTEGER, pending INTEGER NOT NULL DEFAULT 0)
             """)
+        try migrate()
     }
 
     deinit { sqlite3_close(handle) }
+
+    /// Raise this when what is derived from raw files changes.
+    private static let schema = 2
+
+    /// The activity table is derived entirely from `raw_files`, so a new schema
+    /// rebuilds it from them.
+    private func migrate() throws {
+        try transaction {
+            let version = try run("PRAGMA user_version").first
+            if case .int(let v)? = version?.first, v == Self.schema { return }
+            try run("DROP TABLE IF EXISTS activity")
+            try createActivityTable()
+            let rows = try run("SELECT serial, data FROM raw_files ORDER BY downloaded, rowid")
+            for row in rows {
+                guard case .text(let serial) = row[0], case .blob(let data) = row[1],
+                      let file = try? ActivityFile(data: data) else { continue }
+                try insert(file.minutes, serial: serial)
+            }
+            try run("PRAGMA user_version = \(Self.schema)")
+        }
+    }
+
+    /// `start` is the record's own time in milliseconds. When a file is closed part
+    /// way through a minute, both files hold a record for that minute, with different
+    /// starts; totals add them together.
+    private func createActivityTable() throws {
+        try run("""
+            CREATE TABLE activity (
+                serial TEXT NOT NULL, start INTEGER NOT NULL, minute INTEGER NOT NULL,
+                steps INTEGER NOT NULL, points INTEGER NOT NULL,
+                PRIMARY KEY (serial, start))
+            """)
+        try run("CREATE INDEX activity_minute ON activity (serial, minute)")
+    }
+
+    private func insert(_ minutes: [ActivityMinute], serial: String) throws {
+        for m in minutes {
+            let seconds = m.start.timeIntervalSince1970
+            try run("INSERT OR REPLACE INTO activity VALUES (?,?,?,?,?)", [
+                .text(serial), .int(Int64((seconds * 1000).rounded())), .int(Int64(seconds) / 60),
+                .int(Int64(m.steps)), .int(Int64(m.points)),
+            ])
+        }
+    }
+
+    private func transaction(_ body: () throws -> Void) throws {
+        lock.lock()
+        defer { lock.unlock() }
+        try run("BEGIN IMMEDIATE")
+        do {
+            try body()
+            try run("COMMIT")
+        } catch {
+            _ = try? run("ROLLBACK")
+            throw error
+        }
+    }
 
     // MARK: - Devices
 
@@ -175,23 +228,9 @@ public final class ShineDatabase: @unchecked Sendable {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
-    /// Keyed by minute, so downloading the same file again changes nothing.
+    /// Keyed by record time, so downloading the same file again changes nothing.
     public func merge(_ minutes: [ActivityMinute], serial: String) throws {
-        lock.lock()
-        defer { lock.unlock() }
-        try run("BEGIN")
-        do {
-            for m in minutes {
-                try run("INSERT OR REPLACE INTO activity VALUES (?,?,?,?)", [
-                    .text(serial), .int(Int64(m.start.timeIntervalSince1970) / 60),
-                    .int(Int64(m.steps)), .int(Int64(m.points)),
-                ])
-            }
-            try run("COMMIT")
-        } catch {
-            _ = try? run("ROLLBACK")
-            throw error
-        }
+        try transaction { try insert(minutes, serial: serial) }
     }
 
     public func history(serial: String) throws -> HistorySummary? {
@@ -301,7 +340,13 @@ public final class ShineDatabase: @unchecked Sendable {
                     case SQLITE_FLOAT: return .real(sqlite3_column_double(statement, column))
                     case SQLITE_TEXT:
                         return .text(String(cString: sqlite3_column_text(statement, column)))
-                    default: return .null // blobs are never selected
+                    case SQLITE_BLOB:
+                        let count = Int(sqlite3_column_bytes(statement, column))
+                        guard let bytes = sqlite3_column_blob(statement, column) else {
+                            return .blob(Data())
+                        }
+                        return .blob(Data(bytes: bytes, count: count))
+                    default: return .null
                     }
                 })
             default: throw lastError()
