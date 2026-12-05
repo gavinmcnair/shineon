@@ -48,6 +48,7 @@ public final class ShineDatabase: @unchecked Sendable {
                 serial TEXT NOT NULL, sha256 TEXT NOT NULL, downloaded REAL NOT NULL,
                 data BLOB NOT NULL, PRIMARY KEY (serial, sha256))
             """)
+        try run("CREATE TABLE IF NOT EXISTS preferences (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
         try run("""
             CREATE TABLE IF NOT EXISTS watch_settings (
                 serial TEXT PRIMARY KEY, goal INTEGER, tap_display INTEGER,
@@ -59,7 +60,7 @@ public final class ShineDatabase: @unchecked Sendable {
     deinit { sqlite3_close(handle) }
 
     /// Raise this when what is derived from raw files changes.
-    private static let schema = 2
+    private static let schema = 3
 
     /// The activity table is derived entirely from `raw_files`, so a new schema
     /// rebuilds it from them.
@@ -87,6 +88,7 @@ public final class ShineDatabase: @unchecked Sendable {
             CREATE TABLE activity (
                 serial TEXT NOT NULL, start INTEGER NOT NULL, minute INTEGER NOT NULL,
                 steps INTEGER NOT NULL, points INTEGER NOT NULL,
+                variance INTEGER NOT NULL, triple_tap INTEGER NOT NULL,
                 PRIMARY KEY (serial, start))
             """)
         try run("CREATE INDEX activity_minute ON activity (serial, minute)")
@@ -95,9 +97,10 @@ public final class ShineDatabase: @unchecked Sendable {
     private func insert(_ minutes: [ActivityMinute], serial: String) throws {
         for m in minutes {
             let seconds = m.start.timeIntervalSince1970
-            try run("INSERT OR REPLACE INTO activity VALUES (?,?,?,?,?)", [
+            try run("INSERT OR REPLACE INTO activity VALUES (?,?,?,?,?,?,?)", [
                 .text(serial), .int(Int64((seconds * 1000).rounded())), .int(Int64(seconds) / 60),
-                .int(Int64(m.steps)), .int(Int64(m.points)),
+                .int(Int64(m.steps)), .int(Int64(m.points)), .int(Int64(m.variance)),
+                .int(m.tripleTap ? 1 : 0),
             ])
         }
     }
@@ -206,6 +209,60 @@ public final class ShineDatabase: @unchecked Sendable {
             .text(serial), int(s.goal), int(s.tapDisplay?.rawValue),
             int(s.tripleTap.map { $0 ? 1 : 0 }), .int(pending ? 1 : 0),
         ])
+    }
+
+    // MARK: - Preferences
+
+    private func preference(_ key: String) throws -> String? {
+        if case .text(let value)? = try run(
+            "SELECT value FROM preferences WHERE key = ?", [.text(key)]).first?.first {
+            return value
+        }
+        return nil
+    }
+
+    private func setPreference(_ key: String, _ value: String) throws {
+        try run("INSERT OR REPLACE INTO preferences VALUES (?,?)", [.text(key), .text(value)])
+    }
+
+    /// Stored as "sex,birthYear,heightCm,weightKg".
+    public func profile() throws -> Profile? {
+        guard let parts = try preference("profile")?.split(separator: ",").map(String.init),
+              parts.count == 4, let sex = Sex(rawValue: parts[0]), let year = Int(parts[1]),
+              let height = Double(parts[2]), let weight = Double(parts[3]) else { return nil }
+        return Profile(sex: sex, birthYear: year, heightCm: height, weightKg: weight)
+    }
+
+    public func save(_ p: Profile) throws {
+        try setPreference("profile", "\(p.sex.rawValue),\(p.birthYear),\(p.heightCm),\(p.weightKg)")
+    }
+
+    /// What a triple tap tags an activity as.
+    public func tapMeans() throws -> ActivityKind {
+        try preference("tapMeans").flatMap(ActivityKind.init(rawValue:)) ?? .run
+    }
+
+    public func setTapMeans(_ kind: ActivityKind) throws {
+        try setPreference("tapMeans", kind.rawValue)
+    }
+
+    /// One entry per minute of `interval` that has data, split minutes combined.
+    public func minutes(serial: String, in interval: DateInterval) throws -> [Minute] {
+        try run("""
+            SELECT minute, SUM(steps), SUM(points), MAX(variance), MAX(triple_tap)
+            FROM activity WHERE serial = ? AND minute >= ? AND minute < ?
+            GROUP BY minute ORDER BY minute
+            """, [
+            .text(serial), .int(Int64(interval.start.timeIntervalSince1970) / 60),
+            .int(Int64(interval.end.timeIntervalSince1970) / 60),
+        ]).compactMap { row in
+            guard case .int(let minute) = row[0], case .int(let steps) = row[1],
+                  case .int(let points) = row[2], case .int(let variance) = row[3],
+                  case .int(let tap) = row[4] else { return nil }
+            return Minute(
+                start: Date(timeIntervalSince1970: Double(minute * 60)), steps: Int(steps),
+                points: Int(points), variance: Int(variance), tripleTap: tap != 0)
+        }
     }
 
     // MARK: - Activity

@@ -32,10 +32,20 @@ struct SettingsView: View {
             }
             .card(tint: Theme.violet)
 
+            section("About you")
+            ProfileCard(daemon: daemon)
+
             section("General")
             VStack(alignment: .leading, spacing: 8) {
                 Toggle("Open at login", isOn: $openAtLogin)
                     .onChange(of: openAtLogin) { _, enabled in setOpenAtLogin(enabled) }
+                Picker("A triple tap tags", selection: Binding(
+                    get: { daemon.tapMeans }, set: { daemon.setTapMeans($0) })
+                ) {
+                    ForEach(ActivityKind.allCases.filter { $0 != .sleep }) {
+                        Text($0.rawValue).tag($0)
+                    }
+                }
                 InfoRow("Watch timezone", daemon.timeZone.identifier)
             }
             .card(tint: Theme.teal)

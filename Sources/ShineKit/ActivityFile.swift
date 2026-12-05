@@ -4,6 +4,18 @@ public struct ActivityMinute: Equatable, Sendable {
     public var start: Date
     public var steps: Int
     public var points: Int
+    /// Spread of movement; 10000 where the record carries none.
+    public var variance = 10000
+    public var tripleTap = false
+
+    public init(start: Date, steps: Int, points: Int, variance: Int = 10000,
+                tripleTap: Bool = false) {
+        self.start = start
+        self.steps = steps
+        self.points = points
+        self.variance = variance
+        self.tripleTap = tripleTap
+    }
 }
 
 /// Header: [0]=u16 handle, [2]=u16 format, [4]=u32 length, [8]=u32 start seconds,
@@ -35,8 +47,11 @@ public struct ActivityFile: Equatable, Sendable {
         var minutes: [ActivityMinute] = []
         var time = start
         var i = 16
-        func minute(steps: Int, points: Int) {
-            minutes.append(ActivityMinute(start: time, steps: steps, points: points))
+        var tapped = false // a triple tap waiting for its minute
+        func minute(steps: Int, points: Int, variance: Int = 10000) {
+            minutes.append(ActivityMinute(
+                start: time, steps: steps, points: points, variance: variance, tripleTap: tapped))
+            tapped = false
             time += 60
         }
         while i < end {
@@ -54,7 +69,8 @@ public struct ActivityFile: Equatable, Sendable {
             switch marker {
             case 0..<200: // one minute
                 if format == 0x12, marker & 1 == 1 {
-                    minute(steps: Int(marker & 0x0e), points: Int(b[i + 1] & 0x03))
+                    minute(steps: Int(marker & 0x0e), points: Int(b[i + 1] & 0x03),
+                           variance: Int(b[i + 1] >> 2) + (Int(marker >> 4) << 6))
                 } else {
                     minute(steps: Int(marker), points: Int(b[i + 1]))
                 }
@@ -65,8 +81,10 @@ public struct ActivityFile: Equatable, Sendable {
                 time = Date(timeIntervalSince1970: Double(b.u32(i + 2)))
             case 220: // minute with wide counters
                 minute(steps: Int(b.u16(i + 2)), points: Int(b.u16(i + 4)))
+            case 215: // triple tap summary
+                tapped = true
             default:
-                break // taps, sessions and unknown markers
+                break // other taps, sessions and unknown markers
             }
             i += length
         }

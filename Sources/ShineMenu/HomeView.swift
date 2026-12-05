@@ -26,6 +26,10 @@ struct HomeView: View {
             StepsChart(daemon: daemon, serial: device.serial, buckets: buckets,
                        period: $period, anchor: $anchor)
 
+            if period == .day {
+                DayDetails(report: daemon.report(device.serial, day: anchor))
+            }
+
             if let problem = device.problem {
                 Text(problem).font(.caption).foregroundStyle(.orange)
             }

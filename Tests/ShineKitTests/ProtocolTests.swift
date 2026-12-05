@@ -50,6 +50,11 @@ final class ProtocolTests: XCTestCase {
         ]))
         XCTAssertEqual(parsed.minutes.map(\.steps), [10, 4, 300])
         XCTAssertEqual(parsed.minutes.map(\.points), [3, 2, 40])
+        XCTAssertEqual(parsed.minutes.map(\.variance), [10000, 0, 10000])
+
+        let tapped = try ActivityFile(data: file(records: [215, 1, 0x03, 0x2a, 0x15, 0xc9]))
+        XCTAssertEqual(tapped.minutes.map(\.variance), [10, 114])
+        XCTAssertEqual(tapped.minutes.map(\.tripleTap), [true, false])
         XCTAssertEqual(parsed.minutes.map { Int($0.start.timeIntervalSince1970) },
                        [1_000_000, 1_000_180, 1_000_240])
     }

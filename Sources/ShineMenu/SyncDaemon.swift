@@ -235,6 +235,25 @@ final class SyncDaemon: ObservableObject {
         manager.cancelScan()
     }
 
+    func report(_ serial: String, day: Date) -> DayReport {
+        guard let database else { return DayReport() }
+        return (try? DayReport.make(database: database, serial: serial, day: day)) ?? DayReport()
+    }
+
+    var profile: Profile? { (try? database?.profile()) ?? nil }
+
+    func save(_ profile: Profile) {
+        store { try $0.save(profile) }
+        objectWillChange.send()
+    }
+
+    var tapMeans: ActivityKind { (try? database?.tapMeans()) ?? .run }
+
+    func setTapMeans(_ kind: ActivityKind) {
+        store { try $0.setTapMeans(kind) }
+        objectWillChange.send()
+    }
+
     /// A date in the nearest earlier (or later) period that has data.
     func neighbour(_ serial: String, _ period: Period, of date: Date, earlier: Bool) -> Date? {
         let interval = period.interval(containing: date)
