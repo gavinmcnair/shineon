@@ -118,7 +118,7 @@ struct PanelView: View {
     /// Everyday wording on the main page; the daemon's own state elsewhere.
     private var status: String {
         if daemon.syncing { return "Syncing…" }
-        if daemon.syncRequested { return "Tap your Shine to sync" }
+        if daemon.syncRequested { return "Looking for your Shine…" }
         guard page == .home, !daemon.stalled, let seen = current?.lastSeen else {
             return daemon.activity
         }

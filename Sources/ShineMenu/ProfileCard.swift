@@ -29,6 +29,7 @@ struct ProfileCard: View {
             HStack {
                 Text("Used for calories and distance; kept on this Mac.")
                     .font(.caption2).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
                 Spacer()
                 Button("Save") { if let edited { daemon.save(edited) } }
                     .controlSize(.small)

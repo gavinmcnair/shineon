@@ -50,6 +50,9 @@ struct SettingsView: View {
             }
             .card(tint: Theme.teal)
 
+            section("Your data")
+            DataCard(daemon: daemon)
+
             HStack {
                 Spacer()
                 Button("Quit Shine") { NSApplication.shared.terminate(nil) }

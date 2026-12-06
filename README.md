@@ -50,6 +50,7 @@ the file count is checked again immediately before and after every erase.
 - Distance and calories, once you enter your measurements in Settings
 - Activity detection, with triple-tap tagging
 - Sleep detection, with deep and light sleep
+- Backup export and import, and CSV export, under Settings > Your data
 
 Distance, calories, activity and sleep follow the official app's methods as
 recovered by static analysis. They pass hand-derived test vectors, but have not

@@ -33,6 +33,9 @@ public final class ShineBLEManager: NSObject, @unchecked Sendable {
     private var target: UUID?
     private var linkDown = false
 
+    /// Diagnostic: report every Shine advertisement, repeats included.
+    public var onAdvertisement: ((Sighting) -> Void)?
+
     /// Log every advertising device, not only ones that look like a Shine.
     public var logAllAdvertisements = false
 
@@ -64,7 +67,7 @@ public final class ShineBLEManager: NSObject, @unchecked Sendable {
             self.accepts = accepting
             self.central.scanForPeripherals(
                 withServices: nil,
-                options: [CBCentralManagerScanOptionAllowDuplicatesKey: false])
+                options: [CBCentralManagerScanOptionAllowDuplicatesKey: self.onAdvertisement != nil])
         }
         return queue.sync { found! }
     }
@@ -77,17 +80,33 @@ public final class ShineBLEManager: NSObject, @unchecked Sendable {
         }
     }
 
-    public func connect(_ peripheral: CBPeripheral, timeout: TimeInterval = 30) async throws {
-        do {
-            _ = try await perform("connect", timeout: timeout) {
-                peripheral.delegate = self
-                self.target = peripheral.identifier
-                self.linkDown = false
-                self.central.connect(peripheral)
+    /// A tracker this Mac has connected to before, so no scan is needed first.
+    public func knownPeripheral(_ id: UUID) -> CBPeripheral? {
+        queue.sync { central.retrievePeripherals(withIdentifiers: [id]).first }
+    }
+
+    /// macOS listens hard for only about six seconds after a connect request, then
+    /// drops to a slow background mode. Several short requests therefore connect far
+    /// sooner than one long one. The default timeout is one such request.
+    public func connect(
+        _ peripheral: CBPeripheral, timeout: TimeInterval = 8, attempts: Int = 1
+    ) async throws {
+        for attempt in 1...max(1, attempts) {
+            let began = Date()
+            do {
+                _ = try await perform("connect", timeout: timeout) {
+                    peripheral.delegate = self
+                    self.target = peripheral.identifier
+                    self.linkDown = false
+                    self.central.connect(peripheral)
+                }
+                log(String(format: "Connected in %.1fs", Date().timeIntervalSince(began)))
+                return
+            } catch {
+                // Wait for the cancellation, so its callback can't hit the next try.
+                await disconnect(peripheral)
+                if attempt >= attempts { throw error }
             }
-        } catch {
-            queue.async { self.central.cancelPeripheralConnection(peripheral) }
-            throw error
         }
     }
 
@@ -250,6 +269,12 @@ extension ShineBLEManager: CBCentralManagerDelegate {
         let isShine = ["shine", "misfit", "mfl"].contains { name.lowercased().contains($0) }
             || services.contains { $0.uuidString.hasPrefix("3DDA0001") }
 
+        if isShine, let report = onAdvertisement {
+            let data = advertisementData[CBAdvertisementDataManufacturerDataKey] as? Data
+            report(Sighting(
+                id: peripheral.identifier,
+                serial: data.flatMap(Sighting.serial(fromManufacturerData:)), rssi: RSSI.intValue))
+        }
         guard isShine || logAllAdvertisements,
               seen.insert(peripheral.identifier).inserted else { return }
         let manufacturer = advertisementData[CBAdvertisementDataManufacturerDataKey] as? Data

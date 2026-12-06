@@ -48,7 +48,7 @@ struct WatchSettingsCard: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             if settings.pending {
-                Label("Tap your Shine to apply", systemImage: "hand.tap")
+                Label("Applies at the next sync", systemImage: "clock.arrow.circlepath")
                     .font(.caption).foregroundStyle(Theme.coral)
             }
         }

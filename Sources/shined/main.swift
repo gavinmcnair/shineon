@@ -3,7 +3,7 @@ import Foundation
 import ShineKit
 
 let usage = """
-usage: shined discover|sync|time|lights|erase [--count n] [--set HH:MM] [--timeout seconds] [--all]
+usage: shined discover|sync|time|lights|radio|erase [--count n] [--set HH:MM] [--timeout seconds] [--all]
   sync       register the next Shine, set its time and download its data; once 10
              files have built up, erase all but one after storing them
   time       read the clock of the next Shine without changing it
@@ -11,6 +11,7 @@ usage: shined discover|sync|time|lights|erase [--count n] [--set HH:MM] [--timeo
   --count    with erase: send at most n erase commands (default 1)
   lights     play each light pattern on the next Shine and report which it accepts
   export <folder>  write each registered Shine's history to a CSV file
+  radio      measure how often the Shine advertises and how long connecting takes
   --set      with time: set the clock to HH:MM today, to test the display
   discover   wait for a Shine (tap it), dump its services and values, disconnect
   --timeout  how long to wait for it to advertise (default 120)
@@ -41,7 +42,7 @@ if arguments.first == "export" {
         exit(1)
     }
 }
-guard let mode = arguments.first, ["discover", "sync", "time", "erase", "lights"].contains(mode) else {
+guard let mode = arguments.first, ["discover", "sync", "time", "erase", "lights", "radio"].contains(mode) else {
     print(usage)
     exit(2)
 }
@@ -96,8 +97,47 @@ Task {
         manager.logAllAdvertisements = logAll
         try await manager.waitUntilPoweredOn()
         log("Scanning for up to \(Int(timeout))s. Tap or triple-tap the Shine now.")
+        if mode == "radio" {
+            let lock = NSLock()
+            var heard: [(Date, Int)] = []
+            manager.onAdvertisement = { s in
+                lock.lock()
+                heard.append((Date(), s.rssi))
+                lock.unlock()
+            }
+            log("Listening for 40s")
+            _ = try? await manager.scanForShine(timeout: 40) { _ in false }
+            manager.onAdvertisement = nil
+            lock.lock()
+            let times = heard
+            lock.unlock()
+            let gaps = zip(times.dropFirst(), times).map { $0.0.timeIntervalSince($1.0) }.sorted()
+            let rssi = times.map(\.1).filter { $0 < 0 }.sorted()
+            if gaps.isEmpty {
+                log("RADIO heard \(times.count) advertisements")
+            } else {
+                log(String(format: "RADIO heard %d adverts; gap median %.2fs, 90th %.2fs, max %.2fs; "
+                    + "signal median %d, range %d to %d", times.count, gaps[gaps.count / 2],
+                    gaps[gaps.count * 9 / 10], gaps.last!, rssi[rssi.count / 2], rssi.first!,
+                    rssi.last!))
+            }
+            for attempt in 1...6 {
+                let (peripheral, sighting) = try await manager.scanForShine(timeout: 30)
+                let began = Date()
+                do {
+                    try await manager.connect(peripheral, timeout: 10)
+                    log(String(format: "RADIO attempt %d: connected in %.1fs (signal %d)",
+                               attempt, Date().timeIntervalSince(began), sighting.rssi))
+                    await manager.disconnect(peripheral)
+                } catch {
+                    log("RADIO attempt \(attempt): not within 10s (signal \(sighting.rssi))")
+                }
+                try await Task.sleep(nanoseconds: 2_000_000_000)
+            }
+            exit(0)
+        }
         let (peripheral, sighting) = try await manager.scanForShine(timeout: timeout)
-        try await manager.connect(peripheral)
+        try await manager.connect(peripheral, attempts: 6)
         log("Connected to \(peripheral.name ?? "?")")
         do {
             if mode == "sync" {

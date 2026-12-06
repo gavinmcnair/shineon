@@ -246,6 +246,15 @@ public final class ShineDatabase: @unchecked Sendable {
         try setPreference("tapMeans", kind.rawValue)
     }
 
+    /// The identifier macOS gives a tracker; specific to this Mac.
+    public func peripheralID(serial: String) throws -> UUID? {
+        try preference("peripheral:\(serial)").flatMap(UUID.init(uuidString:))
+    }
+
+    public func setPeripheralID(_ id: UUID, serial: String) throws {
+        try setPreference("peripheral:\(serial)", id.uuidString)
+    }
+
     /// One entry per minute of `interval` that has data, split minutes combined.
     public func minutes(serial: String, in interval: DateInterval) throws -> [Minute] {
         try run("""
@@ -364,6 +373,72 @@ public final class ShineDatabase: @unchecked Sendable {
         try FileManager.default.createDirectory(
             at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try run("VACUUM INTO ?", [.text(url.path)])
+    }
+
+    // MARK: - Backup support
+
+    func forgetPeripheralIDs() throws {
+        try run("DELETE FROM preferences WHERE key LIKE 'peripheral:%'")
+    }
+
+    /// Checked without writing, so an unrelated file is never altered or accepted.
+    static func looksLikeBackup(_ url: URL) -> Bool {
+        var handle: OpaquePointer?
+        defer { sqlite3_close(handle) }
+        guard sqlite3_open_v2(url.path, &handle, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
+            return false
+        }
+        var statement: OpaquePointer?
+        defer { sqlite3_finalize(statement) }
+        let sql = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' "
+            + "AND name IN ('devices', 'raw_files')"
+        return sqlite3_prepare_v2(handle, sql, -1, &statement, nil) == SQLITE_OK
+            && sqlite3_step(statement) == SQLITE_ROW && sqlite3_column_int(statement, 0) == 2
+    }
+
+    func merge(from other: ShineDatabase) throws -> ImportSummary {
+        let theirDevices = try other.devices()
+        let theirFiles = try other.run(
+            "SELECT serial, downloaded, data FROM raw_files ORDER BY downloaded, rowid")
+        let theirProfile = try other.profile()
+        let theirTapMeans = try other.preference("tapMeans")
+        var newDevices = 0, newFiles = 0
+        try transaction {
+            let known = Set(try devices().map(\.serial))
+            for device in theirDevices where !known.contains(device.serial) {
+                try save(device)
+                var settings = try other.settings(serial: device.serial)
+                settings.pending = false // an old choice must not be written to a tracker
+                if settings != WatchSettings() {
+                    try store(settings, pending: false, serial: device.serial)
+                }
+                newDevices += 1
+            }
+            for row in theirFiles {
+                guard case .text(let serial) = row[0], case .real(let downloaded) = row[1],
+                      case .blob(let data) = row[2],
+                      try !hasRawFile(data, serial: serial) else { continue }
+                try run("INSERT INTO raw_files VALUES (?,?,?,?)", [
+                    .text(serial), .text(Self.digest(data)), .real(downloaded), .blob(data),
+                ])
+                newFiles += 1
+            }
+            // Activity is derived from raw files; replay them all in download order,
+            // so an older imported file never overrides a newer one.
+            if newFiles > 0 {
+                for row in try run(
+                    "SELECT serial, data FROM raw_files ORDER BY downloaded, rowid") {
+                    guard case .text(let serial) = row[0], case .blob(let data) = row[1],
+                          let file = try? ActivityFile(data: data) else { continue }
+                    try insert(file.minutes, serial: serial)
+                }
+            }
+            if try profile() == nil, let theirProfile { try save(theirProfile) }
+            if try preference("tapMeans") == nil, let theirTapMeans {
+                try setPreference("tapMeans", theirTapMeans)
+            }
+        }
+        return ImportSummary(newDevices: newDevices, newFiles: newFiles)
     }
 
     // MARK: - SQLite

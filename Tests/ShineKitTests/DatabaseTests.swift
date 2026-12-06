@@ -90,6 +90,44 @@ final class DatabaseTests: XCTestCase {
         XCTAssertEqual(try db.history(serial: "A")?.steps, 7)
     }
 
+    func testBackupExportAndImport() throws {
+        var file = Data([0x01, 0x01, 0x12, 0x00])
+        file.append(littleEndian: UInt32(22))
+        file.append(littleEndian: UInt32(1_000_000))
+        file.append(contentsOf: [0, 0, 0, 0, 10, 3])
+        file.append(littleEndian: crc32(file))
+
+        let source = try ShineDatabase(url: folder.appendingPathComponent("source.sqlite"))
+        try source.save(DeviceRecord(serial: "A"))
+        try source.saveRawFile(file, serial: "A")
+        try source.setPeripheralID(UUID(), serial: "A")
+        try source.save(Profile(sex: .male, birthYear: 1990, heightCm: 175, weightKg: 70))
+        let backup = folder.appendingPathComponent("backup.shine")
+        try source.export(to: backup)
+        try source.export(to: backup) // replacing is allowed
+
+        let target = try ShineDatabase(url: folder.appendingPathComponent("target.sqlite"))
+        XCTAssertEqual(try target.importBackup(from: backup),
+                       ImportSummary(newDevices: 1, newFiles: 1))
+        XCTAssertEqual(try target.history(serial: "A")?.steps, 10)
+        XCTAssertNotNil(try target.profile())
+        XCTAssertNil(try target.peripheralID(serial: "A"))
+        XCTAssertEqual(try target.importBackup(from: backup),
+                       ImportSummary(newDevices: 0, newFiles: 0))
+        XCTAssertEqual(try target.history(serial: "A")?.steps, 10)
+
+        // An import never renames what is already here.
+        var renamed = try XCTUnwrap(try target.devices().first)
+        renamed.nickname = "Mine"
+        try target.save(renamed)
+        try target.importBackup(from: backup)
+        XCTAssertEqual(try target.devices().map(\.nickname), ["Mine"])
+
+        let junk = folder.appendingPathComponent("junk.shine")
+        try Data("not a database".utf8).write(to: junk)
+        XCTAssertThrowsError(try target.importBackup(from: junk))
+    }
+
     func testCSVExport() throws {
         let db = try ShineDatabase(url: folder.appendingPathComponent("csv.sqlite"))
         try db.merge([ActivityMinute(start: Date(timeIntervalSince1970: 600), steps: 5, points: 2,

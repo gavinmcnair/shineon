@@ -15,6 +15,8 @@ final class SyncDaemon: ObservableObject {
     @Published private(set) var syncing = false
     /// A clicked sync that hasn't happened yet.
     @Published private(set) var syncRequested = false
+    /// The outcome of the last export or import.
+    @Published private(set) var dataNotice: String?
     /// Not able to sync at all: no database, or no Bluetooth.
     var stalled: Bool { database == nil || activity == "Waiting for Bluetooth" }
     @Published private(set) var timeZone = TimeZone.current
@@ -24,6 +26,9 @@ final class SyncDaemon: ObservableObject {
     private var database: ShineDatabase?
     private let restInterval: TimeInterval = 15 * 60
     private let retryInterval: TimeInterval = 30
+    /// Connection attempts that have failed in a row, per tracker.
+    private var misses: [String: Int] = [:]
+    private var turn = 0
     /// Scans restart this often, so devices whose rest has ended are picked up again.
     private let scanWindow: TimeInterval = 20
     private var notBefore: [String: Date] = [:]
@@ -54,7 +59,7 @@ final class SyncDaemon: ObservableObject {
             })
         }
         guard live else {
-            activity = "Waiting for a Shine (tap it)"
+            activity = "Looking for your Shine"
             return
         }
         Task { await run() }
@@ -125,43 +130,55 @@ final class SyncDaemon: ObservableObject {
                 try await manager.waitUntilPoweredOn()
 
                 let now = Date()
-                let due = Set(devices.map(\.serial).filter { (notBefore[$0] ?? .distantPast) <= now })
-                let registered = Set(devices.map(\.serial))
-                let isAdding = adding
-                if isAdding {
-                    activity = "Looking for new Shines (tap it)"
-                } else if devices.isEmpty {
-                    activity = "No devices registered"
-                } else if due.isEmpty {
-                    activity = "Resting to save battery"
-                } else {
-                    activity = "Waiting for a Shine (tap it)"
-                }
-                // With nothing to look for, the radio stays idle.
-                guard isAdding || !due.isEmpty else {
-                    try await Task.sleep(nanoseconds: 2_000_000_000)
+                let due = devices.map(\.serial).filter { (notBefore[$0] ?? .distantPast) <= now }
+                if adding {
+                    activity = "Looking for new Shines"
+                    try await lookForNew()
                     continue
                 }
-
-                let (peripheral, sighting) = try await manager.scanForShine(timeout: scanWindow) {
-                    [weak self] sighting in
-                    guard let serial = sighting.serial else { return false }
-                    if isAdding {
-                        if !registered.contains(serial) {
-                            Task { @MainActor [weak self] in self?.found(sighting) }
-                        }
-                        return false
-                    }
-                    return due.contains(serial)
+                guard !due.isEmpty else {
+                    // With nothing to look for, the radio stays idle.
+                    activity = devices.isEmpty ? "No devices registered" : "Resting to save battery"
+                    try await Task.sleep(nanoseconds: 1_000_000_000)
+                    continue
                 }
-                if let serial = sighting.serial { await sync(peripheral, serial: serial) }
-            } catch ShineError.cancelled, ShineError.timeout("scan") {
+                turn += 1
+                let serial = due[turn % due.count]
+                activity = "Looking for \(name(serial))"
+
+                // Ask for a tracker we know directly. Now and then scan instead, in
+                // case macOS has given it a new identifier.
+                if misses[serial, default: 0] % 6 != 5,
+                   let id = (try? database?.peripheralID(serial: serial)) ?? nil,
+                   let peripheral = manager.knownPeripheral(id) {
+                    await sync(peripheral, serial: serial)
+                } else {
+                    do {
+                        let (peripheral, sighting) = try await manager.scanForShine(
+                            timeout: scanWindow
+                        ) { $0.serial.map(due.contains) ?? false }
+                        if let serial = sighting.serial { await sync(peripheral, serial: serial) }
+                    } catch ShineError.timeout {
+                        misses[serial, default: 0] += 1 // go back to asking directly
+                    }
+                }
+            } catch ShineError.cancelled, ShineError.timeout {
                 continue
             } catch {
                 log("Scan failed: \(error)")
                 lastError = "\(error)"
                 try? await Task.sleep(nanoseconds: 5_000_000_000)
             }
+        }
+    }
+
+    private func lookForNew() async throws {
+        let registered = Set(devices.map(\.serial))
+        _ = try await manager.scanForShine(timeout: scanWindow) { [weak self] sighting in
+            if let serial = sighting.serial, !registered.contains(serial) {
+                Task { @MainActor [weak self] in self?.found(sighting) }
+            }
+            return false
         }
     }
 
@@ -174,13 +191,15 @@ final class SyncDaemon: ObservableObject {
     private func sync(_ peripheral: CBPeripheral, serial: String) async {
         guard var record = devices.first(where: { $0.serial == serial }), let database
         else { return }
-        activity = "Syncing \(record.nickname)"
         let generation = requests
         let animate = (animateUntil[serial] ?? .distantPast) > Date()
-        syncing = true
-        defer { syncing = false }
         do {
             try await manager.connect(peripheral)
+            // Only now is anything being synced.
+            activity = "Syncing \(record.nickname)"
+            syncing = true
+            defer { syncing = false }
+            misses[serial] = 0
             do {
                 try await manager.sync(
                     peripheral, record: &record, database: database,
@@ -196,6 +215,7 @@ final class SyncDaemon: ObservableObject {
                 devices[index] = record
                 persist(record)
             }
+            store { try $0.setPeripheralID(peripheral.identifier, serial: serial) }
             lastError = nil
             if animate || generation == requests {
                 animateUntil[serial] = nil
@@ -208,20 +228,18 @@ final class SyncDaemon: ObservableObject {
             } else {
                 notBefore[serial] = nil // asked for again while this one ran
             }
+        } catch ShineError.timeout("connect") {
+            // Routine: try again at once, so there is no gap in listening. Only
+            // mention it after a minute of asking, or an hour without a sync.
+            misses[serial, default: 0] += 1
+            let stale = (record.lastSeen ?? .distantPast).timeIntervalSinceNow < -3600
+            if misses[serial, default: 0] >= 8, syncRequested || stale {
+                lastError = "Can't reach \(name(serial)) yet. Bring it closer to this Mac."
+            }
         } catch {
             log("Sync of \(serial) failed: \(error)")
-            // A missed background connection is routine and retried shortly, so only
-            // mention it if a sync was asked for or none has worked for an hour.
-            let stale = (record.lastSeen ?? .distantPast).timeIntervalSinceNow < -3600
-            switch error {
-            case ShineError.timeout, ShineError.disconnected:
-                if syncRequested || stale {
-                    lastError = "Couldn't reach \(name(serial)). Tap it; retrying shortly."
-                }
-            default:
-                lastError = "\(name(serial)): \(error)"
-            }
-            notBefore[serial] = Date().addingTimeInterval(retryInterval)
+            lastError = "\(name(serial)): \(error)"
+            notBefore[serial] = Date().addingTimeInterval(5)
         }
     }
 
@@ -265,6 +283,47 @@ final class SyncDaemon: ObservableObject {
     func setTapMeans(_ kind: ActivityKind) {
         store { try $0.setTapMeans(kind) }
         objectWillChange.send()
+    }
+
+    // MARK: - Export and import
+
+    func exportBackup(to url: URL) {
+        transfer { database in
+            try database.export(to: url)
+            return "Backup saved as \(url.lastPathComponent)"
+        }
+    }
+
+    func exportCSV(to folder: URL) {
+        let registered = devices
+        transfer { database in
+            for device in registered {
+                try database.csv(serial: device.serial).write(
+                    to: folder.appendingPathComponent("\(device.serial).csv"),
+                    atomically: true, encoding: .utf8)
+            }
+            return "Saved \(registered.count) CSV file(s) in \(folder.lastPathComponent)"
+        }
+    }
+
+    func importBackup(from url: URL) {
+        transfer { database in
+            let summary = try database.importBackup(from: url)
+            return "Imported \(summary.newFiles) new file(s) and "
+                + "\(summary.newDevices) new Shine(s)"
+        }
+        devices = (try? database?.devices()) ?? devices
+        manager.cancelScan()
+    }
+
+    private func transfer(_ work: (ShineDatabase) throws -> String) {
+        guard let database else { return }
+        do {
+            dataNotice = try work(database)
+        } catch {
+            log("Export or import failed: \(error)")
+            dataNotice = "Failed: \(error)"
+        }
     }
 
     func pointsToday(_ serial: String) -> Int {
