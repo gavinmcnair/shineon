@@ -12,6 +12,11 @@ everything stays on this Mac, in
 
 ## Run
 
+    ./scripts/install.sh          # sign, build, install in /Applications and start
+
+The first run creates a self-signed certificate in your login keychain, so that macOS
+asks for Bluetooth access only once. To build without installing:
+
     ./scripts/build-app.sh && open build/Shine.app
 
 Click the menu bar icon, open settings (the gear), choose **Add a Shine**, tap the

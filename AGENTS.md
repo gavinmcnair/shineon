@@ -43,6 +43,29 @@ Use these community reverse-engineering resources and open-source implementation
 - **Node Misfit Reverse-Engineering Repo:** https://github.com/ArminTamzarian/node-misfit (Community JavaScript exploration of Misfit's BLE protocol).
 - **AGENTS.md Specification:** https://agents.md/ (Format specification for this instruction file).
 
+## Installing the Menu Bar App
+Run `./scripts/install.sh`. It creates the local signing identity if needed, builds
+`Shine.app`, installs it in `/Applications` and starts it. It is a menu bar app
+(`LSUIElement`), so look for the ring-of-dots icon; there is no Dock icon or window.
+Then ask the user to turn on **Settings > Open at login** in the panel.
+
+## Bluetooth Permission Prompts
+- macOS ties the Bluetooth permission to the app's code signature. An ad-hoc signature
+  (`codesign --sign -`) changes on every build, so the user is asked again each time.
+- `scripts/make-signing-identity.sh` creates a self-signed identity, `shineon local
+  signing`, in the login keychain, and `scripts/build-app.sh` uses it (or an Apple
+  Development identity if there is one). Xcode is not needed. It changes the user's
+  keychain, so tell them; remove it with `security delete-identity -c "shineon local signing"`.
+- After the first signed build, or a change of identity, expect one prompt. The user
+  clicks **Allow**. Do not click it for them, reset or edit the TCC database, or change
+  certificate trust settings.
+- If prompts continue, check `codesign -d -r- /Applications/Shine.app`: the requirement
+  should name a certificate, not a `cdhash`.
+- The `shined` command-line tool is covered by the terminal's Bluetooth permission.
+  Quit the menu bar app before using it, so the two don't compete for the tracker.
+- The Shine is never paired in System Settings. A "Bluetooth Pairing Request" dialog
+  is a different problem; ask the user for its exact wording.
+
 ## Agent Workflow Instructions
 - Before modifying BLE command payloads, verify the target device's discovered Service and Characteristic UUIDs from the user's hardware logs, as Shine 1 and Shine 2 firmware revisions may differ.
 - Provide copy-pasteable Swift code with clear instructions for running via Xcode (`Command Line Tool` or `macOS App`) or `swift build`.
