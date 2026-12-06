@@ -5,18 +5,12 @@ everything stays on this Mac, in
 `~/Library/Application Support/shineon/shineon.sqlite`.
 
 <p align="center">
-  <img src="docs/screenshot.png" width="320" align="top" alt="Day view: steps today, a goal ring, a graph by hour, last night's sleep, distance and calories">
-  &nbsp;&nbsp;
-  <img src="docs/screenshot-week.png" width="320" align="top" alt="Week view: steps for the week with a bar for each day">
+  <img src="docs/shine.gif" width="210" alt="A Misfit Shine lighting its ring of dots">
 </p>
 
 <p align="center">
-  <img src="docs/demo-day.png" width="260" align="top" alt="A full day: goal ring, graph, distance and calories, the week as rings, last night's sleep and the day's timeline">
-  &nbsp;&nbsp;
-  <img src="docs/demo-week.png" width="260" align="top" alt="A week: totals, sleep against its goal and weight">
-  &nbsp;&nbsp;
-  <img src="docs/demo-history.png" width="260" align="top" alt="All time: steps by month, a calendar of recent weeks and personal bests">
-  <br><em>Day, week and all-time views, shown with made-up data.</em>
+  <img src="docs/tour.gif" width="520" alt="A tour of the app, one view at a time: your day, steps and goal, rings and sleep, a week, totals, weight, the calendar and personal bests">
+  <br><em>A tour of the app. Most views use made-up data; the last is a real Shine.</em>
 </p>
 
 ## Run
