@@ -39,6 +39,8 @@ struct SettingsView: View {
             VStack(alignment: .leading, spacing: 8) {
                 Toggle("Open at login", isOn: $openAtLogin)
                     .onChange(of: openAtLogin) { _, enabled in setOpenAtLogin(enabled) }
+                Toggle("No automatic syncs \(QuietHours.from):00–\(QuietHours.until):00", isOn: Binding(
+                    get: { daemon.quietOvernight }, set: { daemon.setQuietOvernight($0) }))
                 Picker("A triple tap tags", selection: Binding(
                     get: { daemon.tapMeans }, set: { daemon.setTapMeans($0) })
                 ) {

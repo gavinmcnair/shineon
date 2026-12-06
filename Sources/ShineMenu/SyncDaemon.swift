@@ -31,6 +31,8 @@ final class SyncDaemon: ObservableObject {
     /// Connection attempts that have failed in a row, per tracker.
     private var misses: [String: Int] = [:]
     private var turn = 0
+    /// Each tracker gets one sync after launch, whatever the hour.
+    private var owedSync: Set<String> = []
     /// Scans restart this often, so devices whose rest has ended are picked up again.
     private let scanWindow: TimeInterval = 20
     private var notBefore: [String: Date] = [:]
@@ -64,6 +66,7 @@ final class SyncDaemon: ObservableObject {
             activity = "Looking for your Shine"
             return
         }
+        owedSync = Set(devices.map(\.serial))
         Task { await run() }
     }
 
@@ -132,7 +135,14 @@ final class SyncDaemon: ObservableObject {
                 try await manager.waitUntilPoweredOn()
 
                 let now = Date()
-                let due = devices.map(\.serial).filter { (notBefore[$0] ?? .distantPast) <= now }
+                let quiet = quietOvernight && QuietHours.contains(now)
+                let due = devices.map(\.serial).filter { serial in
+                    guard (notBefore[serial] ?? .distantPast) <= now else { return false }
+                    // Overnight, only what was asked for.
+                    return !quiet || owedSync.contains(serial)
+                        || (animateUntil[serial] ?? .distantPast) > now
+                        || settings(serial).pending
+                }
                 if adding {
                     activity = "Looking for new Shines"
                     try await lookForNew()
@@ -140,7 +150,9 @@ final class SyncDaemon: ObservableObject {
                 }
                 guard !due.isEmpty else {
                     // With nothing to look for, the radio stays idle.
-                    activity = devices.isEmpty ? "No devices registered" : "Resting to save battery"
+                    activity = devices.isEmpty ? "No devices registered"
+                        : quiet ? "Paused overnight until \(QuietHours.until):00"
+                        : "Resting to save battery"
                     try await Task.sleep(nanoseconds: 1_000_000_000)
                     continue
                 }
@@ -222,6 +234,7 @@ final class SyncDaemon: ObservableObject {
                 persist(record)
             }
             store { try $0.setPeripheralID(peripheral.identifier, serial: serial) }
+            owedSync.remove(serial)
             lastError = nil
             if animate || generation == requests {
                 animateUntil[serial] = nil
@@ -343,6 +356,27 @@ final class SyncDaemon: ObservableObject {
 
     func stepsToday(_ serial: String) -> Int {
         steps(serial, .day, containing: Date()).reduce(0) { $0 + $1.steps }
+    }
+
+    var bodyUnits: BodyUnits { (try? database?.bodyUnits()) ?? .metric }
+
+    func setBodyUnits(_ units: BodyUnits) {
+        store { try $0.setBodyUnits(units) }
+        objectWillChange.send()
+    }
+
+    var distanceUnit: DistanceUnit { (try? database?.distanceUnit()) ?? .kilometres }
+
+    func setDistanceUnit(_ unit: DistanceUnit) {
+        store { try $0.setDistanceUnit(unit) }
+        objectWillChange.send()
+    }
+
+    var quietOvernight: Bool { (try? database?.quietOvernight()) ?? true }
+
+    func setQuietOvernight(_ on: Bool) {
+        store { try $0.setQuietOvernight(on) }
+        objectWillChange.send()
     }
 
     func pointsToday(_ serial: String) -> Int {

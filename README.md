@@ -50,6 +50,7 @@ the file count is checked again immediately before and after every erase.
 - A daily goal in steps or points, set by clicking the ring
 - The menu bar icon spins while a sync is running
 - Distance and calories, once you enter your measurements in Settings
+- Metric or imperial height and weight, and kilometres or miles, chosen separately
 - Activity detection, with triple-tap tagging
 - Sleep detection, with deep and light sleep
 - Backup export and import, and CSV export (empty minutes left out), under

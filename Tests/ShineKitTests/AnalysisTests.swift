@@ -71,6 +71,52 @@ final class AnalysisTests: XCTestCase {
         XCTAssertEqual(report.sleep, [])
     }
 
+    func testUnits() throws {
+        let height = Convert.feetAndInches(cm: 182.88)
+        XCTAssertEqual(height.feet, 6)
+        XCTAssertEqual(height.inches, 0)
+        // Rounding must carry into feet, never show twelve inches.
+        XCTAssertEqual(Convert.feetAndInches(cm: 182.87).feet, 6)
+        XCTAssertEqual(Convert.cm(feet: 5, inches: 10), 177.8, accuracy: 0.0001)
+        XCTAssertEqual(Convert.pounds(kg: Convert.kg(pounds: 165)), 165, accuracy: 0.0001)
+        XCTAssertEqual(DistanceUnit.miles.format(km: 1.609344), "1.00 mi")
+
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let db = try ShineDatabase(url: folder.appendingPathComponent("units.sqlite"))
+        XCTAssertEqual(try db.bodyUnits(region: Locale(identifier: "en_US")), .imperial)
+        XCTAssertEqual(try db.distanceUnit(region: Locale(identifier: "fr_FR")), .kilometres)
+        // The two settings are independent.
+        try db.setDistanceUnit(.miles)
+        XCTAssertEqual(try db.bodyUnits(region: Locale(identifier: "fr_FR")), .metric)
+        XCTAssertEqual(try db.distanceUnit(region: Locale(identifier: "fr_FR")), .miles)
+    }
+
+    func testQuietHours() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "UTC")!
+        func at(_ hour: Int) -> Bool {
+            QuietHours.contains(Date(timeIntervalSince1970: Double(hour * 3600)), calendar: calendar)
+        }
+        XCTAssertEqual([21, 22, 0, 6, 7].map(at), [false, true, true, true, false])
+    }
+
+    /// A night that starts after midnight, reported on the day it ends.
+    func testNightStartingAfterMidnightIsReported() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let db = try ShineDatabase(url: folder.appendingPathComponent("night.sqlite"))
+        let bed = Calendar.current.date(
+            from: DateComponents(year: 2026, month: 6, day: 2, hour: 0, minute: 30))!
+        let minutes = night(restlessEvery: 40).enumerated().map { i, m in
+            ActivityMinute(start: bed + Double((i - 60) * 60), steps: m.steps, points: m.points,
+                           variance: m.variance)
+        }
+        try db.merge(minutes, serial: "A")
+        let report = try DayReport.make(database: db, serial: "A", day: bed)
+        XCTAssertEqual(report.sleep.map(\.asleepMinutes), [420])
+    }
+
     func testSleepNight() {
         let found = SleepDetector.sessions(night(restlessEvery: 40))
         XCTAssertEqual(found.count, 1)

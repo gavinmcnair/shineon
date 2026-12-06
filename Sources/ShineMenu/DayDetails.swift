@@ -5,11 +5,12 @@ import SwiftUI
 /// there is nothing to say.
 struct DayDetails: View {
     let report: DayReport
+    let distance: DistanceUnit
 
     var body: some View {
         if let km = report.distanceKm, let calories = report.calories {
             HStack(spacing: 10) {
-                tile("Distance", String(format: "%.2f km", km), "figure.walk", Theme.teal)
+                tile("Distance", distance.format(km: km), "figure.walk", Theme.teal)
                 tile("Calories", "\(Int(calories).formatted()) kcal", "flame.fill", Theme.coral)
             }
         }
@@ -27,6 +28,7 @@ struct DayDetails: View {
             VStack(alignment: .leading, spacing: 5) {
                 InfoRow("Sleep  \(time(night.start)) – \(time(night.end))",
                         duration(night.asleepMinutes))
+                InfoRow("Quality", "\(night.quality) / 100")
                 InfoRow("Deep / light",
                         "\(duration(night.deepMinutes)) / \(duration(night.lightMinutes))")
             }

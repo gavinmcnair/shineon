@@ -44,7 +44,7 @@ Use these community reverse-engineering resources and open-source implementation
 - **AGENTS.md Specification:** https://agents.md/ (Format specification for this instruction file).
 
 ## Installing the Menu Bar App
-Run `./scripts/install.sh`. It creates the local signing identity if needed, builds
+Run `./scripts/install.sh` (with `OPEN_AT_LOGIN=1` if the user wants that). It creates the local signing identity if needed, builds
 `Shine.app`, installs it in `/Applications` and starts it. It is a menu bar app
 (`LSUIElement`), so look for the ring-of-dots icon; there is no Dock icon or window.
 Then ask the user to turn on **Settings > Open at login** in the panel.

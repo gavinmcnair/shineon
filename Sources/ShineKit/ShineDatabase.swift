@@ -237,6 +237,32 @@ public final class ShineDatabase: @unchecked Sendable {
         try setPreference("profile", "\(p.sex.rawValue),\(p.birthYear),\(p.heightCm),\(p.weightKg)")
     }
 
+    /// Units start from the Mac's region (imperial and miles in the US) until chosen.
+    public func bodyUnits(region: Locale = .current) throws -> BodyUnits {
+        try preference("bodyUnits").flatMap(BodyUnits.init(rawValue:))
+            ?? (region.measurementSystem == .us ? .imperial : .metric)
+    }
+
+    public func setBodyUnits(_ units: BodyUnits) throws {
+        try setPreference("bodyUnits", units.rawValue)
+    }
+
+    public func distanceUnit(region: Locale = .current) throws -> DistanceUnit {
+        try preference("distanceUnit").flatMap(DistanceUnit.init(rawValue:))
+            ?? (region.measurementSystem == .us ? .miles : .kilometres)
+    }
+
+    public func setDistanceUnit(_ unit: DistanceUnit) throws {
+        try setPreference("distanceUnit", unit.rawValue)
+    }
+
+    /// Whether automatic syncs pause overnight. On unless turned off.
+    public func quietOvernight() throws -> Bool { try preference("quietOvernight") != "0" }
+
+    public func setQuietOvernight(_ on: Bool) throws {
+        try setPreference("quietOvernight", on ? "1" : "0")
+    }
+
     /// What a triple tap tags an activity as.
     public func tapMeans() throws -> ActivityKind {
         try preference("tapMeans").flatMap(ActivityKind.init(rawValue:)) ?? .run

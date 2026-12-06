@@ -5,7 +5,13 @@ struct HomeView: View {
     @ObservedObject var daemon: SyncDaemon
     let device: DeviceRecord
     @State var period = Period.day
-    @State private var anchor = Date()
+    /// Nil while showing the present, so the panel follows the calendar past midnight.
+    @State private var pinned: Date?
+    private var anchor: Date { pinned ?? Date() }
+    private var anchorBinding: Binding<Date> {
+        Binding(get: { anchor },
+                set: { pinned = Calendar.current.isDateInToday($0) ? nil : $0 })
+    }
     @State var editingGoal = false
 
     var body: some View {
@@ -38,10 +44,11 @@ struct HomeView: View {
             }
 
             StepsChart(daemon: daemon, serial: device.serial, buckets: buckets,
-                       period: $period, anchor: $anchor)
+                       period: $period, anchor: anchorBinding)
 
             if period == .day {
-                DayDetails(report: daemon.report(device.serial, day: anchor))
+                DayDetails(report: daemon.report(device.serial, day: anchor),
+                           distance: daemon.distanceUnit)
             }
 
             if let problem = device.problem {

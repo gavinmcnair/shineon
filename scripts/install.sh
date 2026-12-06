@@ -1,6 +1,7 @@
 #!/bin/sh
 # Builds Shine.app, installs it and starts it. INSTALL_DIR overrides /Applications;
-# NO_OPEN=1 skips quitting and starting the app.
+# NO_OPEN=1 skips quitting and starting the app. OPEN_AT_LOGIN=1 also registers it
+# to start at login.
 set -eu
 cd "$(dirname "$0")/.."
 dest="${INSTALL_DIR:-/Applications}/Shine.app"
@@ -20,4 +21,12 @@ fi
 rm -rf "$dest"
 ditto build/Shine.app "$dest"
 echo "Installed $dest"
-[ -n "${NO_OPEN:-}" ] || open "$dest"
+if [ -z "${NO_OPEN:-}" ]; then
+    # Only one copy should exist to be launched.
+    rm -rf build/Shine.app
+    if [ -n "${OPEN_AT_LOGIN:-}" ]; then
+        open "$dest" --args --open-at-login
+    else
+        open "$dest"
+    fi
+fi

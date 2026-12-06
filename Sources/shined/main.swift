@@ -12,6 +12,7 @@ usage: shined discover|sync|time|lights|radio|erase [--count n] [--set HH:MM] [-
   lights     play each light pattern on the next Shine and report which it accepts
   export <folder>  write each registered Shine's history to a CSV file
   radio      measure how often the Shine advertises and how long connecting takes
+  report [yyyy-mm-dd]  show a day's sleep result and the movement behind it
   --set      with time: set the clock to HH:MM today, to test the display
   discover   wait for a Shine (tap it), dump its services and values, disconnect
   --timeout  how long to wait for it to advertise (default 120)
@@ -19,6 +20,51 @@ usage: shined discover|sync|time|lights|radio|erase [--count n] [--set HH:MM] [-
 """
 
 var arguments = Array(CommandLine.arguments.dropFirst())
+
+// A read-only look at one day's analysis, for checking it against what happened.
+if arguments.first == "report" {
+    let parser = DateFormatter()
+    parser.locale = Locale(identifier: "en_US_POSIX")
+    parser.dateFormat = "yyyy-MM-dd"
+    guard let day = arguments.count > 1 ? parser.date(from: arguments[1]) : Date() else {
+        print(usage)
+        exit(2)
+    }
+    do {
+        let database = try ShineDatabase()
+        let clock = DateFormatter()
+        clock.dateFormat = "EEE HH:mm"
+        for device in try database.devices() {
+            let report = try DayReport.make(database: database, serial: device.serial, day: day)
+            print("\(device.nickname): \(report.sleep.count) sleep session(s)")
+            for s in report.sleep {
+                print("  \(clock.string(from: s.start)) to \(clock.string(from: s.end)): "
+                    + "asleep \(s.asleepMinutes) min (deep \(s.deepMinutes), light "
+                    + "\(s.lightMinutes)), quality \(s.quality)")
+            }
+            // The evidence, in quarter hours from 20:00 the evening before.
+            let midnight = Calendar.current.startOfDay(for: day)
+            let window = DateInterval(start: midnight - 4 * 3600, end: midnight + 12 * 3600)
+            let minutes = try database.minutes(serial: device.serial, in: window)
+            print("  quarter      minutes  still  steps  triple taps")
+            var from = window.start
+            while from < window.end {
+                let slice = minutes.filter { $0.start >= from && $0.start < from + 900 }
+                if !slice.isEmpty {
+                    print(String(format: "  %@ %7d %6d %6d %6d", clock.string(from: from),
+                                 slice.count, slice.filter { $0.variance <= 50 }.count,
+                                 slice.reduce(0) { $0 + $1.steps },
+                                 slice.filter(\.tripleTap).count))
+                }
+                from += 900
+            }
+        }
+        exit(0)
+    } catch {
+        print("FAILED: \(error)")
+        exit(1)
+    }
+}
 
 // Export needs only the database, not the radio.
 if arguments.first == "export" {
