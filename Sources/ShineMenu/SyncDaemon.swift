@@ -27,6 +27,8 @@ final class SyncDaemon: ObservableObject {
     /// Scans restart this often, so devices whose rest has ended are picked up again.
     private let scanWindow: TimeInterval = 20
     private var notBefore: [String: Date] = [:]
+    /// Counts requests to sync early, so one made during a sync isn't lost.
+    private var requests = 0
     /// Trackers whose next sync was asked for by a click, so should light up. A
     /// request lapses if the tracker doesn't turn up soon.
     private var animateUntil: [String: Date] = [:]
@@ -102,6 +104,7 @@ final class SyncDaemon: ObservableObject {
 
     /// Ends every tracker's rest.
     private func resync() {
+        requests += 1
         notBefore = [:]
         manager.cancelScan()
     }
@@ -172,6 +175,8 @@ final class SyncDaemon: ObservableObject {
         guard var record = devices.first(where: { $0.serial == serial }), let database
         else { return }
         activity = "Syncing \(record.nickname)"
+        let generation = requests
+        let animate = (animateUntil[serial] ?? .distantPast) > Date()
         syncing = true
         defer { syncing = false }
         do {
@@ -179,7 +184,7 @@ final class SyncDaemon: ObservableObject {
             do {
                 try await manager.sync(
                     peripheral, record: &record, database: database,
-                    animate: (animateUntil[serial] ?? .distantPast) > Date())
+                    animate: animate)
             } catch {
                 await manager.disconnect(peripheral)
                 throw error
@@ -192,11 +197,17 @@ final class SyncDaemon: ObservableObject {
                 persist(record)
             }
             lastError = nil
-            animateUntil[serial] = nil
-            syncRequested = false
-            // A setting changed during this sync is still waiting, so don't rest long.
-            notBefore[serial] = Date().addingTimeInterval(
-                settings(serial).pending ? retryInterval : restInterval)
+            if animate || generation == requests {
+                animateUntil[serial] = nil
+                syncRequested = false
+            }
+            if generation == requests {
+                // A setting changed during this sync is still waiting, so don't rest long.
+                notBefore[serial] = Date().addingTimeInterval(
+                    settings(serial).pending ? retryInterval : restInterval)
+            } else {
+                notBefore[serial] = nil // asked for again while this one ran
+            }
         } catch {
             log("Sync of \(serial) failed: \(error)")
             // A missed background connection is routine and retried shortly, so only

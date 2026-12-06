@@ -29,7 +29,8 @@ display (without which a tap shows no time), reading battery,
 goal and points, downloading activity files and erasing them.
 
 When 10 files have built up on a tracker, a sync erases all but the oldest, after
-confirming each one is stored byte for byte. Erase removes the newest file first.
+confirming each one is stored byte for byte. Erase removes the newest file first, so
+the file count is checked again immediately before and after every erase.
 
 ## Features
 

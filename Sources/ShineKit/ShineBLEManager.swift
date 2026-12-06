@@ -29,6 +29,9 @@ public final class ShineBLEManager: NSObject, @unchecked Sendable {
     private var accepts: ((Sighting) -> Bool)?
     private var seen: Set<UUID> = []
     private var inbox: [(CBUUID, Data)] = []
+    /// The tracker being talked to; callbacks about any other are stale.
+    private var target: UUID?
+    private var linkDown = false
 
     /// Log every advertising device, not only ones that look like a Shine.
     public var logAllAdvertisements = false
@@ -78,6 +81,8 @@ public final class ShineBLEManager: NSObject, @unchecked Sendable {
         do {
             _ = try await perform("connect", timeout: timeout) {
                 peripheral.delegate = self
+                self.target = peripheral.identifier
+                self.linkDown = false
                 self.central.connect(peripheral)
             }
         } catch {
@@ -176,6 +181,10 @@ public final class ShineBLEManager: NSObject, @unchecked Sendable {
                     continuation.resume(throwing: ShineError.busy(name))
                     return
                 }
+                if self.linkDown, !["power", "scan", "connect", "disconnect"].contains(name) {
+                    continuation.resume(throwing: ShineError.disconnected("link already closed"))
+                    return
+                }
                 let id = UUID()
                 self.pending[name] = (id, continuation)
                 if let timeout {
@@ -258,12 +267,14 @@ extension ShineBLEManager: CBCentralManagerDelegate {
     }
 
     public func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
+        guard peripheral.identifier == target else { return }
         finish("connect", .success(Data()))
     }
 
     public func centralManager(
         _ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?
     ) {
+        guard peripheral.identifier == target else { return }
         finish("connect", .failure(
             ShineError.disconnected(error?.localizedDescription ?? "connection failed")))
     }
@@ -273,6 +284,8 @@ extension ShineBLEManager: CBCentralManagerDelegate {
         error: Error?
     ) {
         log("Disconnected\(error.map { ": \($0.localizedDescription)" } ?? "")")
+        guard peripheral.identifier == target else { return }
+        linkDown = true
         finish("disconnect", .success(Data()))
         // A late disconnect from an abandoned connection must not end the next scan.
         failAll(ShineError.disconnected(error?.localizedDescription ?? "link closed"),

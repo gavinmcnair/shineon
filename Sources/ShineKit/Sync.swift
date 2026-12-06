@@ -77,24 +77,32 @@ extension ShineBLEManager {
     func downloadNewFiles(
         _ session: ShineSession, count: Int, serial: String, database: ShineDatabase
     ) async throws -> Date? {
-        var fresh: [Data] = []
+        var fresh: [(data: Data, file: ActivityFile?)] = []
+        var unreadable: Error?
         for index in stride(from: count - 1, through: 0, by: -1) {
             let data = try await session.activityFile(index)
             if try database.hasRawFile(data, serial: serial) { break }
-            fresh.append(data)
+            do {
+                fresh.append((data, try ActivityFile(data: data)))
+            } catch let failure as ActivityFile.Failure {
+                // A second read tells a damaged transfer from a file that really is
+                // like this. Only the latter may count as stored.
+                guard try await session.activityFile(index) == data else {
+                    throw ProtocolError.unexpectedReply("file \(index + 1) read differently twice")
+                }
+                unreadable = failure
+                fresh.append((data, nil))
+            }
         }
         log("\(fresh.count) new of \(count) files on the tracker")
         var newest: Date?
-        var unreadable: Error?
-        for data in fresh.reversed() { // oldest first, so later data wins
-            do {
-                let file = try ActivityFile(data: data)
+        for item in fresh.reversed() { // oldest first, so later data wins
+            // A database failure here must stop before the file counts as stored.
+            if let file = item.file {
                 try database.merge(file.minutes, serial: serial)
                 newest = file.minutes.last?.start ?? newest
-            } catch {
-                unreadable = error
             }
-            try database.saveRawFile(data, serial: serial) // kept even if unreadable
+            try database.saveRawFile(item.data, serial: serial) // kept even if unreadable
         }
         if let unreadable { throw unreadable }
         return newest
@@ -112,18 +120,22 @@ extension ShineBLEManager {
         database: ShineDatabase, afterErase: ((Int) async throws -> Void)? = nil
     ) async throws -> Int {
         var count = count
-        while count > keeping {
+        // Bounded, in case files appear as fast as they are erased.
+        for _ in 0..<500 {
+            // Erase takes whatever is newest at that moment, so look again each time.
+            count = try await session.fileCount()
+            guard count > keeping else { return count }
             _ = try await downloadNewFiles(
                 session, count: count, serial: serial, database: database)
+            guard try await session.fileCount() == count else { continue }
             try await session.eraseActivity()
             let after = try await session.fileCount()
             log("Erased: \(count) files -> \(after)")
-            guard after < count else {
-                throw ProtocolError.unexpectedReply("file count did not drop after erase")
+            guard after == count - 1 else {
+                throw ProtocolError.unexpectedReply("erase took \(count) files to \(after)")
             }
-            count = after
-            try await afterErase?(count)
+            try await afterErase?(after)
         }
-        return count
+        throw ProtocolError.unexpectedReply("files kept appearing while erasing")
     }
 }

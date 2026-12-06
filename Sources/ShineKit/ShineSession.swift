@@ -134,7 +134,9 @@ public struct ShineSession {
             let b = [UInt8](value)
             guard let first = b.first else { continue }
             if uuid == ShineUUID.fileData {
-                guard first & 0x3f == sequence else { continue }
+                guard first & 0x3f == sequence else {
+                    throw ProtocolError.unexpectedReply("a file packet went missing")
+                }
                 sequence = (sequence + 1) & 0x3f
                 payload.append(contentsOf: b.dropFirst())
                 lastPacket = first & 0x80 != 0
