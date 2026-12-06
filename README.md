@@ -5,7 +5,9 @@ everything stays on this Mac, in
 `~/Library/Application Support/shineon/shineon.sqlite`.
 
 <p align="center">
-  <img src="docs/screenshot.png" width="330" alt="The menu bar panel: steps today, a goal ring, a graph by hour, distance and calories">
+  <img src="docs/screenshot.png" width="320" align="top" alt="Day view: steps today, a goal ring, a graph by hour, distance and calories">
+  &nbsp;&nbsp;
+  <img src="docs/screenshot-week.png" width="320" align="top" alt="Week view: steps for the week with a bar for each day">
 </p>
 
 ## Run
