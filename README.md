@@ -1,12 +1,12 @@
+<img src="docs/shine.gif" align="right" width="160" alt="A Misfit Shine lighting its ring of dots">
+
 # Shine On!
 
 A macOS menu bar companion for original Misfit Shine activity trackers. No cloud:
 everything stays on this Mac, in
 `~/Library/Application Support/shineon/shineon.sqlite`.
 
-<p align="center">
-  <img src="docs/shine.gif" width="210" alt="A Misfit Shine lighting its ring of dots">
-</p>
+<br clear="right">
 
 <p align="center">
   <img src="docs/tour.gif" width="520" alt="A tour of the app, one view at a time: your day, steps and goal, rings and sleep, a week, totals, weight, the calendar and personal bests">
