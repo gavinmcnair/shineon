@@ -71,10 +71,9 @@ public enum ActivityDetector {
         for range in ranges {
             var tagged = false
             var i = range.upperBound
-            while i > max(tapsUsed, range.lowerBound - 16), i >= 0 {
+            while i > max(tapsUsed, range.lowerBound - 16, -1) {
                 if minutes[i].tripleTap {
-                    tagged = range.lowerBound < 0
-                        || minutes[range.lowerBound].start <= minutes[i].start + 899
+                    tagged = minutes[range.lowerBound].start <= minutes[i].start + 899
                     tapsUsed = i
                     break
                 }

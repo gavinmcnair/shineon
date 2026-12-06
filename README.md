@@ -18,6 +18,7 @@ The graph shows steps by day, week, month, year or forever.
     swift run shined discover   # dump the GATT table
     swift run shined sync       # set the time and download data from the next Shine
     swift run shined time       # read the watch clock without changing it
+    swift run shined export DIR # write each tracker's history as CSV
     swift run shined lights     # play each light pattern and report which are accepted
     swift test
 

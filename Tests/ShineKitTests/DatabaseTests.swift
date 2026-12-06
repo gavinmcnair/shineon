@@ -90,6 +90,16 @@ final class DatabaseTests: XCTestCase {
         XCTAssertEqual(try db.history(serial: "A")?.steps, 7)
     }
 
+    func testCSVExport() throws {
+        let db = try ShineDatabase(url: folder.appendingPathComponent("csv.sqlite"))
+        try db.merge([ActivityMinute(start: Date(timeIntervalSince1970: 600), steps: 5, points: 2,
+                                     tripleTap: true)], serial: "A")
+        let lines = try db.csv(serial: "A").split(separator: "\n")
+        XCTAssertEqual(lines.first, "time,steps,raw_points,triple_tap")
+        XCTAssertEqual(lines.count, 2)
+        XCTAssertTrue(lines.last?.hasSuffix(",5,2,1") == true)
+    }
+
     func testRebuildsActivityFromRawFiles() throws {
         let url = folder.appendingPathComponent("migrate.sqlite")
         var file = Data([0x01, 0x01, 0x12, 0x00])

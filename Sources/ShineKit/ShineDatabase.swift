@@ -348,6 +348,17 @@ public final class ShineDatabase: @unchecked Sendable {
         return Date(timeIntervalSince1970: Double(minute * 60))
     }
 
+    /// All of a tracker's minutes as CSV, times in ISO 8601 with the local offset.
+    public func csv(serial: String) throws -> String {
+        let formatter = ISO8601DateFormatter()
+        formatter.timeZone = .current
+        let everything = DateInterval(start: .distantPast, end: .distantFuture)
+        let lines = try minutes(serial: serial, in: everything).map { m in
+            "\(formatter.string(from: m.start)),\(m.steps),\(m.points),\(m.tripleTap ? 1 : 0)"
+        }
+        return (["time,steps,raw_points,triple_tap"] + lines).joined(separator: "\n") + "\n"
+    }
+
     /// Writes a consistent copy of the whole database to a new file.
     public func backup(to url: URL) throws {
         try FileManager.default.createDirectory(

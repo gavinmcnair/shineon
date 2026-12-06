@@ -194,7 +194,9 @@ final class SyncDaemon: ObservableObject {
             lastError = nil
             animateUntil[serial] = nil
             syncRequested = false
-            notBefore[serial] = Date().addingTimeInterval(restInterval)
+            // A setting changed during this sync is still waiting, so don't rest long.
+            notBefore[serial] = Date().addingTimeInterval(
+                settings(serial).pending ? retryInterval : restInterval)
         } catch {
             log("Sync of \(serial) failed: \(error)")
             // A missed background connection is routine and retried shortly, so only

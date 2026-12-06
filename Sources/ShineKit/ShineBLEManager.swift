@@ -197,8 +197,8 @@ public final class ShineBLEManager: NSObject, @unchecked Sendable {
         finish(name, error.map { .failure($0) } ?? .success(Data()))
     }
 
-    private func failAll(_ error: Error) {
-        for name in Array(pending.keys) where name != "power" {
+    private func failAll(_ error: Error, sparing: Set<String> = []) {
+        for name in Array(pending.keys) where name != "power" && !sparing.contains(name) {
             finish(name, .failure(error))
         }
     }
@@ -274,7 +274,9 @@ extension ShineBLEManager: CBCentralManagerDelegate {
     ) {
         log("Disconnected\(error.map { ": \($0.localizedDescription)" } ?? "")")
         finish("disconnect", .success(Data()))
-        failAll(ShineError.disconnected(error?.localizedDescription ?? "link closed"))
+        // A late disconnect from an abandoned connection must not end the next scan.
+        failAll(ShineError.disconnected(error?.localizedDescription ?? "link closed"),
+                sparing: ["scan"])
     }
 }
 

@@ -10,6 +10,7 @@ usage: shined discover|sync|time|lights|erase [--count n] [--set HH:MM] [--timeo
   erase      ERASE activity from the next registered Shine, after storing every file
   --count    with erase: send at most n erase commands (default 1)
   lights     play each light pattern on the next Shine and report which it accepts
+  export <folder>  write each registered Shine's history to a CSV file
   --set      with time: set the clock to HH:MM today, to test the display
   discover   wait for a Shine (tap it), dump its services and values, disconnect
   --timeout  how long to wait for it to advertise (default 120)
@@ -17,6 +18,29 @@ usage: shined discover|sync|time|lights|erase [--count n] [--set HH:MM] [--timeo
 """
 
 var arguments = Array(CommandLine.arguments.dropFirst())
+
+// Export needs only the database, not the radio.
+if arguments.first == "export" {
+    guard arguments.count == 2 else {
+        print(usage)
+        exit(2)
+    }
+    do {
+        let database = try ShineDatabase()
+        let folder = URL(fileURLWithPath: arguments[1], isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for device in try database.devices() {
+            let file = folder.appendingPathComponent("\(device.serial).csv")
+            try database.csv(serial: device.serial)
+                .write(to: file, atomically: true, encoding: .utf8)
+            print("Wrote \(file.path)")
+        }
+        exit(0)
+    } catch {
+        print("FAILED: \(error)")
+        exit(1)
+    }
+}
 guard let mode = arguments.first, ["discover", "sync", "time", "erase", "lights"].contains(mode) else {
     print(usage)
     exit(2)
