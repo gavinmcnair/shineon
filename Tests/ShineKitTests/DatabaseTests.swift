@@ -128,10 +128,22 @@ final class DatabaseTests: XCTestCase {
         XCTAssertThrowsError(try target.importBackup(from: junk))
     }
 
+    func testStepGoal() throws {
+        let db = try ShineDatabase(url: folder.appendingPathComponent("goal.sqlite"))
+        XCTAssertNil(try db.stepGoal(serial: "A"))
+        try db.setStepGoal(8000, serial: "A")
+        XCTAssertEqual(try db.stepGoal(serial: "A"), 8000)
+        try db.setStepGoal(nil, serial: "A")
+        XCTAssertNil(try db.stepGoal(serial: "A"))
+    }
+
     func testCSVExport() throws {
         let db = try ShineDatabase(url: folder.appendingPathComponent("csv.sqlite"))
-        try db.merge([ActivityMinute(start: Date(timeIntervalSince1970: 600), steps: 5, points: 2,
-                                     tripleTap: true)], serial: "A")
+        try db.merge([
+            ActivityMinute(start: Date(timeIntervalSince1970: 600), steps: 5, points: 2,
+                           tripleTap: true),
+            ActivityMinute(start: Date(timeIntervalSince1970: 660), steps: 0, points: 0),
+        ], serial: "A")
         let lines = try db.csv(serial: "A").split(separator: "\n")
         XCTAssertEqual(lines.first, "time,steps,raw_points,triple_tap")
         XCTAssertEqual(lines.count, 2)

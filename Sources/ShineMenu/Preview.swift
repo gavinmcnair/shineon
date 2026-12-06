@@ -26,6 +26,12 @@ enum Preview {
                     draw(PanelView(daemon: daemon, period: period), .aqua,
                          to: folder.appendingPathComponent("graph-\(period.rawValue).png"))
                 }
+                draw(PanelView(daemon: daemon, editingGoal: true), .darkAqua,
+                     to: folder.appendingPathComponent("goal.png"))
+                for (index, icon) in [ShineIcon.menuBar, ShineIcon.spinning[3]].enumerated() {
+                    draw(Image(nsImage: icon).resizable().frame(width: 72, height: 72).padding(8),
+                         .aqua, to: folder.appendingPathComponent("icon-\(index).png"))
+                }
                 exit(0)
             }
         }

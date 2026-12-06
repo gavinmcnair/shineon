@@ -7,7 +7,8 @@ public struct ImportSummary: Equatable, Sendable {
 
 public extension ShineDatabase {
     /// Writes a backup that can be imported here or on another Mac, replacing any
-    /// file already at `url`. It holds everything except the identifiers macOS gave
+    /// file already at `url`. It holds the files exactly as the trackers sent them,
+    /// not the per-minute table made from them, and not the identifiers macOS gave
     /// the trackers, which mean nothing elsewhere.
     func export(to url: URL) throws {
         let scratch = FileManager.default.temporaryDirectory
@@ -15,7 +16,11 @@ public extension ShineDatabase {
         defer { try? FileManager.default.removeItem(at: scratch) }
         let copy = scratch.appendingPathComponent("backup.sqlite")
         try backup(to: copy)
-        try ShineDatabase(url: copy).forgetPeripheralIDs()
+        do {
+            let trimmed = try ShineDatabase(url: copy)
+            try trimmed.forgetPeripheralIDs()
+            try trimmed.dropDerivedData()
+        } // closed before the file is read
         let data = try Data(contentsOf: copy)
         try data.write(to: url, options: .atomic)
     }

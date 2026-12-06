@@ -6,22 +6,36 @@ struct HomeView: View {
     let device: DeviceRecord
     @State var period = Period.day
     @State private var anchor = Date()
+    @State var editingGoal = false
 
     var body: some View {
         let buckets = daemon.steps(device.serial, period, containing: anchor)
         VStack(spacing: 10) {
             HStack(spacing: 14) {
-                GoalRing(progress: progress)
+                Button { editingGoal.toggle() } label: { GoalRing(progress: progress) }
+                    .buttonStyle(.plain)
+                    .help("Change your goal")
                 VStack(alignment: .leading, spacing: 2) {
                     Text(stepsTitle).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                     Text(buckets.reduce(0) { $0 + $1.steps }.formatted())
                         .font(.system(size: 34, weight: .bold, design: .rounded))
                         .foregroundStyle(Theme.accent)
-                    Text(goalText).font(.caption).foregroundStyle(.secondary)
+                    Button { editingGoal.toggle() } label: {
+                        HStack(spacing: 4) {
+                            Text(goalText)
+                            Image(systemName: editingGoal ? "chevron.up" : "slider.horizontal.3")
+                        }
+                        .font(.caption).foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
                 }
                 Spacer(minLength: 0)
             }
             .card(tint: Theme.violet)
+
+            if editingGoal {
+                GoalEditor(daemon: daemon, serial: device.serial)
+            }
 
             StepsChart(daemon: daemon, serial: device.serial, buckets: buckets,
                        period: $period, anchor: $anchor)
@@ -41,12 +55,19 @@ struct HomeView: View {
     private var pointsToday: Int { daemon.pointsToday(device.serial) }
 
     private var progress: Double? {
+        if let goal = daemon.stepGoal(device.serial) {
+            return Double(daemon.stepsToday(device.serial)) / Double(goal)
+        }
         guard let goal = device.goalPoints, goal > 0 else { return nil }
         return Double(pointsToday) / Double(goal)
     }
 
     private var goalText: String {
-        guard let goal = device.goalPoints else { return "Sync to read your goal" }
+        if let goal = daemon.stepGoal(device.serial) {
+            return "\(daemon.stepsToday(device.serial).formatted()) of "
+                + "\(goal.formatted()) steps today"
+        }
+        guard let goal = device.goalPoints else { return "Set a goal" }
         return "\(Points.shown(pointsToday).formatted()) of "
             + "\(Points.shown(goal).formatted()) points today"
     }

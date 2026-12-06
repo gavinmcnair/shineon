@@ -47,10 +47,13 @@ the file count is checked again immediately before and after every erase.
 
 - Several trackers, each with its own name, daily goal, tap display and triple-tap setting
 - Steps by day, week, month, year or all time
+- A daily goal in steps or points, set by clicking the ring
+- The menu bar icon spins while a sync is running
 - Distance and calories, once you enter your measurements in Settings
 - Activity detection, with triple-tap tagging
 - Sleep detection, with deep and light sleep
-- Backup export and import, and CSV export, under Settings > Your data
+- Backup export and import, and CSV export (empty minutes left out), under
+  Settings > Your data
 
 Distance, calories, activity and sleep follow the official app's methods as
 recovered by static analysis. They pass hand-derived test vectors, but have not

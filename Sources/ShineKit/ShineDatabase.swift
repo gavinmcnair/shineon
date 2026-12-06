@@ -255,6 +255,20 @@ public final class ShineDatabase: @unchecked Sendable {
         try setPreference("peripheral:\(serial)", id.uuidString)
     }
 
+    /// A daily goal in steps, kept on the Mac: the tracker itself only knows points.
+    /// Nil means progress is measured against the tracker's points goal.
+    public func stepGoal(serial: String) throws -> Int? {
+        try preference("stepGoal:\(serial)").flatMap(Int.init)
+    }
+
+    public func setStepGoal(_ goal: Int?, serial: String) throws {
+        if let goal {
+            try setPreference("stepGoal:\(serial)", String(goal))
+        } else {
+            try run("DELETE FROM preferences WHERE key = ?", [.text("stepGoal:\(serial)")])
+        }
+    }
+
     /// One entry per minute of `interval` that has data, split minutes combined.
     public func minutes(serial: String, in interval: DateInterval) throws -> [Minute] {
         try run("""
@@ -357,12 +371,15 @@ public final class ShineDatabase: @unchecked Sendable {
         return Date(timeIntervalSince1970: Double(minute * 60))
     }
 
-    /// All of a tracker's minutes as CSV, times in ISO 8601 with the local offset.
+    /// A tracker's minutes as CSV, times in ISO 8601 with the local offset. Minutes
+    /// with nothing in them are left out; a missing minute means all zeros.
     public func csv(serial: String) throws -> String {
         let formatter = ISO8601DateFormatter()
         formatter.timeZone = .current
         let everything = DateInterval(start: .distantPast, end: .distantFuture)
-        let lines = try minutes(serial: serial, in: everything).map { m in
+        let lines = try minutes(serial: serial, in: everything)
+            .filter { $0.steps != 0 || $0.points != 0 || $0.tripleTap }
+            .map { m in
             "\(formatter.string(from: m.start)),\(m.steps),\(m.points),\(m.tripleTap ? 1 : 0)"
         }
         return (["time,steps,raw_points,triple_tap"] + lines).joined(separator: "\n") + "\n"
@@ -376,6 +393,12 @@ public final class ShineDatabase: @unchecked Sendable {
     }
 
     // MARK: - Backup support
+
+    /// Empties the activity table, which an import rebuilds from the raw files.
+    func dropDerivedData() throws {
+        try run("DELETE FROM activity")
+        try run("VACUUM")
+    }
 
     func forgetPeripheralIDs() throws {
         try run("DELETE FROM preferences WHERE key LIKE 'peripheral:%'")
@@ -411,6 +434,10 @@ public final class ShineDatabase: @unchecked Sendable {
                 settings.pending = false // an old choice must not be written to a tracker
                 if settings != WatchSettings() {
                     try store(settings, pending: false, serial: device.serial)
+                }
+                if let goal = try other.stepGoal(serial: device.serial),
+                   try stepGoal(serial: device.serial) == nil {
+                    try setStepGoal(goal, serial: device.serial)
                 }
                 newDevices += 1
             }

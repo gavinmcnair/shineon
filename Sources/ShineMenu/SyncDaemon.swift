@@ -21,6 +21,8 @@ final class SyncDaemon: ObservableObject {
     var stalled: Bool { database == nil || activity == "Waiting for Bluetooth" }
     @Published private(set) var timeZone = TimeZone.current
 
+    /// Turns the menu bar icon while a sync is under way.
+    let spinner = IconSpinner()
     /// Created on first use, so that previews never touch Bluetooth.
     private lazy var manager = ShineBLEManager()
     private var database: ShineDatabase?
@@ -198,7 +200,11 @@ final class SyncDaemon: ObservableObject {
             // Only now is anything being synced.
             activity = "Syncing \(record.nickname)"
             syncing = true
-            defer { syncing = false }
+            spinner.start()
+            defer {
+                syncing = false
+                spinner.stop()
+            }
             misses[serial] = 0
             do {
                 try await manager.sync(
@@ -324,6 +330,19 @@ final class SyncDaemon: ObservableObject {
             log("Export or import failed: \(error)")
             dataNotice = "Failed: \(error)"
         }
+    }
+
+    func stepGoal(_ serial: String) -> Int? {
+        (try? database?.stepGoal(serial: serial)) ?? nil
+    }
+
+    func setStepGoal(_ goal: Int?, serial: String) {
+        store { try $0.setStepGoal(goal, serial: serial) }
+        objectWillChange.send()
+    }
+
+    func stepsToday(_ serial: String) -> Int {
+        steps(serial, .day, containing: Date()).reduce(0) { $0 + $1.steps }
     }
 
     func pointsToday(_ serial: String) -> Int {

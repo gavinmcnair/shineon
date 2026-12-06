@@ -17,7 +17,7 @@ struct ShineMenuApp: App {
         MenuBarExtra {
             PanelView(daemon: daemon)
         } label: {
-            Image(nsImage: ShineIcon.menuBar)
+            MenuBarIcon(spinner: daemon.spinner)
         }
         .menuBarExtraStyle(.window)
     }

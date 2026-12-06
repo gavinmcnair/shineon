@@ -3,18 +3,31 @@ import AppKit
 enum ShineIcon {
     /// The Shine's face: twelve LED dots in a ring inside the round puck. A template
     /// image, so macOS tints it to match the menu bar.
-    static let menuBar: NSImage = {
+    static let menuBar = image(lit: nil)
+
+    /// One step of the syncing animation: the dot at `frame` is brightest, with a
+    /// fading tail behind it, like the lights on the Shine itself.
+    static let spinning: [NSImage] = (0..<12).map { image(lit: $0) }
+
+    private static func image(lit frame: Int?) -> NSImage {
         let image = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { rect in
             let centre = NSPoint(x: rect.midX, y: rect.midY)
-            NSColor.black.set()
+            NSColor.black.withAlphaComponent(frame == nil ? 1 : 0.35).set()
 
             let rim = NSBezierPath(ovalIn: rect.insetBy(dx: 0.75, dy: 0.75))
             rim.lineWidth = 1
             rim.stroke()
 
             let ringRadius: CGFloat = 5.6
-            let dot: CGFloat = 1.8
             for hour in 0..<12 {
+                var alpha: CGFloat = 1
+                var dot: CGFloat = 1.8
+                if let frame {
+                    let behind = (frame - hour + 12) % 12
+                    alpha = max(0.15, 1 - CGFloat(behind) * 0.17)
+                    if behind < 2 { dot = 2.6 }
+                }
+                NSColor.black.withAlphaComponent(alpha).set()
                 let angle = CGFloat(hour) * .pi / 6
                 let x = centre.x + ringRadius * sin(angle)
                 let y = centre.y + ringRadius * cos(angle)
@@ -24,7 +37,7 @@ enum ShineIcon {
             return true
         }
         image.isTemplate = true
-        image.accessibilityDescription = "Shine"
+        image.accessibilityDescription = frame == nil ? "Shine" : "Shine, syncing"
         return image
-    }()
+    }
 }
