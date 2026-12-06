@@ -123,7 +123,7 @@ final class AnalysisTests: XCTestCase {
         XCTAssertEqual(found.end, plain.end)
     }
 
-    /// A tap just before hard exercise tags the exercise; it is not a bedtime.
+    /// A tap among over 200 steps in 20 minutes tags exercise; it is not a bedtime.
     func testTapBeforeExerciseIsNotAboutSleep() throws {
         var minutes = night(restlessEvery: 45)
         // Hard exercise from 22:05 to 22:45, in the evening, with a tap just before.

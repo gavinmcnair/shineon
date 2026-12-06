@@ -3,11 +3,14 @@ import Foundation
 /// A triple tap is a sign from the wearer, and what it means depends on their state.
 /// Tapped in the evening before a night, it says "going to bed"; tapped again in the
 /// morning, "awake". That is better evidence than stillness, which cannot tell lying
-/// awake from sleeping. A tap just before or during hard exercise still tags that exercise.
+/// awake from sleeping. A tap while active still tags an exercise.
 public enum TapSleep {
     /// A night between a tap and the next one is at least this long, and at most that.
     static let shortest: TimeInterval = 3 * 3600
     static let longest: TimeInterval = 14 * 3600
+    /// More steps than this within 10 minutes of a tap means the wearer is active.
+    static let activeSteps = 200
+
     /// A morning tap this long after the detected end still ends the night.
     static let lateWake: TimeInterval = 120 * 60
 
@@ -23,11 +26,13 @@ public enum TapSleep {
     public static func resolve(
         _ sessions: [SleepSession], minutes: [Minute], calendar: Calendar = .current
     ) -> (sessions: [SleepSession], used: Set<Date>) {
-        // A tap just before or during hard exercise tags that activity. Idle, it is about sleep.
-        let exercise = ActivityDetector.sessions(minutes, tapMeans: .run)
-        let taps = minutes.filter(\.tripleTap).map(\.start).filter { tap in
-            !exercise.contains { tap >= $0.start - 900 && tap <= $0.end }
-        }
+        // A person who took over 200 steps in the 10 minutes either side is active, so
+        // the tap tags an exercise. Idle, it is about sleep.
+        let taps = minutes.filter(\.tripleTap).filter { tap in
+            minutes.reduce(0) { total, m in
+                abs(m.start.timeIntervalSince(tap.start)) <= 600 ? total + m.steps : total
+            } <= activeSteps
+        }.map(\.start)
         guard !taps.isEmpty else { return (sessions, []) }
         var out = sessions
         var used = Set<Date>()

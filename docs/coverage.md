@@ -35,7 +35,7 @@ detected.
 | Sleep goal | Appears to count the whole session, wakefulness included | Counts time asleep | Seems the truer measure; not confirmed either way |
 | Stillness of two hours or more | Taken as not worn | Only if it also reads like a table | Kept still sleepers from losing nights |
 | Days after travel | Grouped by the zone in force that day | Grouped by this Mac's current zone | Not built |
-| Triple tap as "sleep" | Offered as a choice of what a tap means | Worked out from what you are doing: idle in the evening it starts your night, idle in the morning it ends it, and near hard exercise it tags the exercise | Better evidence than stillness |
+| Triple tap as "sleep" | Offered as a choice of what a tap means | Worked out from what you are doing: idle in the evening it starts your night, idle in the morning it ends it, and when you are active (over 200 steps within 10 minutes either side) it tags the exercise | Better evidence than stillness |
 | Activity points entered by hand | Worked out by the server | Uses the tracker's recorded points | Server is gone |
 | Calories for one activity | Shown | Not shown | Method is in native code |
 | Swimming laps | Speedo Shine only | Not built | Needs that hardware and its native algorithm |
