@@ -86,6 +86,43 @@ final class AnalysisTests: XCTestCase {
         XCTAssertLessThan(night.asleepMinutes, counted - 20)
     }
 
+    /// With triple taps meaning sleep, a tap in the evening is bedtime and one in the
+    /// morning is waking.
+    func testTripleTapsMarkBedtimeAndWaking() throws {
+        var minutes = night(restlessEvery: 45)
+        let plain = try XCTUnwrap(SleepDetector.sessions(minutes).first)
+        minutes[100].tripleTap = true // 23:40
+        minutes[440].tripleTap = true // 05:20
+        let found = TapSleep.apply(
+            to: SleepDetector.sessions(minutes), minutes: minutes)
+        let night = try XCTUnwrap(found.first)
+        XCTAssertEqual(found.count, 1)
+        XCTAssertEqual(night.start, minutes[100].start)
+        XCTAssertEqual(night.end, minutes[440].start)
+        XCTAssertFalse(night.manual)
+        XCTAssertLessThan(night.start, plain.end)
+    }
+
+    func testMorningTapEndsADetectedNightAndNoTapsChangeNothing() throws {
+        var minutes = night(restlessEvery: 45)
+        let plain = SleepDetector.sessions(minutes)
+        XCTAssertEqual(TapSleep.apply(to: plain, minutes: minutes), plain)
+        minutes[430].tripleTap = true // 05:10, before the detected end
+        let found = TapSleep.apply(to: plain, minutes: minutes)
+        XCTAssertEqual(found.first?.start, plain.first?.start)
+        XCTAssertEqual(found.first?.end, minutes[430].start)
+    }
+
+    func testBedtimeTapWithoutAWakeTapKeepsTheDetectedEnd() throws {
+        var minutes = night(restlessEvery: 45)
+        let plain = try XCTUnwrap(SleepDetector.sessions(minutes).first)
+        minutes[120].tripleTap = true
+        let found = try XCTUnwrap(
+            TapSleep.apply(to: SleepDetector.sessions(minutes), minutes: minutes).first)
+        XCTAssertEqual(found.start, minutes[120].start)
+        XCTAssertEqual(found.end, plain.end)
+    }
+
     func testDayReportCombinesStoredMinutes() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }

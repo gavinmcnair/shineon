@@ -35,8 +35,9 @@ public struct DayReport: Equatable, Sendable {
 
         let around = DateInterval(start: interval.start - 86400, end: interval.end)
         let nights = filled(try database.minutes(serial: serial, in: around))
-        let known = SleepDetector.applying(
-            corrections, to: SleepDetector.sessions(nights, calendar: calendar), minutes: nights)
+        let known = nightSessions(
+            nights, corrections: corrections, tapMeans: try database.tapMeans(),
+            calendar: calendar)
         report.sleep = known.filter { $0.end > interval.start && $0.end <= interval.end }
         if report.sleep.isEmpty,
            let span = SleepSuggestion.night(nights, endingOn: day, calendar: calendar) {
@@ -66,6 +67,19 @@ public struct DayReport: Equatable, Sendable {
                 age: calendar.component(.year, from: day) - profile.birthYear)
         }
         return report
+    }
+
+    /// Nights found in `nights`: detected, then anchored by triple taps when taps mean
+    /// sleep, then changed by the user's corrections.
+    static func nightSessions(
+        _ nights: [Minute], corrections: [Correction], tapMeans: ActivityKind,
+        calendar: Calendar
+    ) -> [SleepSession] {
+        var found = SleepDetector.sessions(nights, calendar: calendar)
+        if tapMeans == .sleep {
+            found = TapSleep.apply(to: found, minutes: nights, calendar: calendar)
+        }
+        return SleepDetector.applying(corrections, to: found, minutes: nights)
     }
 
     /// One entry for every minute from the first to the last; missing ones count as

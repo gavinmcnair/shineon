@@ -68,10 +68,18 @@ struct SettingsView: View {
                 ) {
                     ForEach(MenuBarStyle.allCases) { Text($0.rawValue).tag($0) }
                 }
-                Picker("A triple tap tags", selection: Binding(
+                Picker("A triple tap means", selection: Binding(
                     get: { daemon.tapMeans }, set: { daemon.setTapMeans($0) })
                 ) {
-                    ForEach(ActivityKind.tapChoices) { Text($0.rawValue).tag($0) }
+                    ForEach(ActivityKind.tapChoices) {
+                        Text($0 == .sleep ? "Bedtime and waking" : $0.rawValue).tag($0)
+                    }
+                }
+                if daemon.tapMeans == .sleep {
+                    Text("Triple tap when you go to bed, and again when you wake. Your "
+                         + "night then runs from the first tap to the second.")
+                        .font(.caption2).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 Toggle("Notify me: goal, last night, low battery", isOn: Binding(
                     get: { daemon.alertsEnabled }, set: { daemon.setAlertsEnabled($0) }))

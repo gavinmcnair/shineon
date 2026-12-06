@@ -7,7 +7,7 @@
 **Your original Misfit Shine, working again.**<br>
 A native macOS menu bar app. No account, no cloud, no subscription.
 
-[Install](#install) · [Features](#features) · [How it compares](docs/coverage.md) · [Command line](#command-line) · [Status](#status-and-limits)
+[Install](#install) · [Features](#features) · [How it compares](docs/coverage.md) · [Protocol](docs/protocol.md) · [Command line](#command-line) · [Status](#status-and-limits)
 
 <br>
 
@@ -48,7 +48,7 @@ How this compares with the official app is in [docs/coverage.md](docs/coverage.m
 | | |
 |---|---|
 | **Day to day** | Steps by day, week, month, year or all time. A daily goal in steps or points, set by clicking the ring, with past days keeping the goal they had. The week as seven rings, your streak, and what it would take to finish today's goal. A timeline of the day. Today against your usual pace. Copy any day as a picture. |
-| **Sleep** | Detection with a graph of the night, a sleep goal and weekly summaries. A trip to the toilet (under 100 steps, up to 90 minutes) does not end the night. Rest under 75 minutes counts for half and never as deep. Movement in bed is not counted as steps. A quiet stretch is offered as sleep when no night is found. |
+| **Sleep** | Detection with a graph of the night, a sleep goal and weekly summaries. A trip to the toilet (under 100 steps, up to 90 minutes) does not end the night. Rest under 75 minutes counts for half and never as deep. Movement in bed is not counted as steps. A quiet stretch is offered as sleep when no night is found. Set the triple tap to "Bedtime and waking" to mark your night yourself: tap when you go to bed and again when you wake. |
 | **Activity** | Detection with intensity, and triple-tap tagging. Add, correct or delete sleep and activities, and undo it again. |
 | **History** | A calendar of the last 20 weeks shaded by progress. Weekly, monthly and yearly summaries. Personal bests, busiest day and usual bedtime. Distance and calories from your height and weight. |
 | **Body** | A weight log with a goal and graph, and a simple food log. Metric or imperial height and weight, and kilometres or miles, chosen separately. |
@@ -79,6 +79,16 @@ still be missed; the app then offers the quiet stretch for you to accept.
 start `SH` only has its clock set and its recordings copied; nothing else is written
 and nothing is erased. See [docs/shine2-notes.md](docs/shine2-notes.md) for what static
 analysis suggests, and the order to test it in.
+
+## For developers
+
+The tracker needs no cloud, and anyone can talk to it. [docs/protocol.md](docs/protocol.md)
+writes down everything learned from reverse engineering it: how to find and connect to
+a Shine, every command and file format, how to sync and erase safely, and how sleep,
+activity, distance and calories are worked out. Each fact says whether it was seen on
+hardware or only read from Misfit's code. It is meant to be enough to build an Android
+or iPhone app. [docs/shine2-notes.md](docs/shine2-notes.md) has what is known about the
+Shine 2.
 
 ## Command line
 

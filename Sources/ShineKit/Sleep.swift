@@ -98,7 +98,9 @@ public enum SleepDetector {
 
     /// A night over a span the user chose. Minutes without a record count as light
     /// sleep, so a night can be entered even if the tracker wasn't worn.
-    static func session(from start: Date, to end: Date, minutes: [Minute]) -> SleepSession {
+    static func session(
+        from start: Date, to end: Date, minutes: [Minute], creditShortRests: Bool = false
+    ) -> SleepSession {
         let length = max(0, Int(end.timeIntervalSince(start) / 60))
         var stages = [SleepStage](repeating: .light, count: length)
         // The user says this was sleep, so stillness here cannot mean "not worn".
@@ -117,12 +119,30 @@ public enum SleepDetector {
                 wake = 0
             }
         }
-        let deep = stages.filter { $0 == .deep }.count
-        let light = stages.filter { $0 == .light }.count
+        var deep = stages.filter { $0 == .deep }.count
+        var asleep = stages.filter { $0 != .awake }.count
+        if creditShortRests { (asleep, deep) = credit(&stages) }
         return SleepSession(
-            start: start, end: end, lightMinutes: light, deepMinutes: deep,
-            quality: score(asleep: light + deep, deep: deep, length: length, penalty: penalty),
-            stages: stages, manual: true)
+            start: start, end: end, lightMinutes: asleep - deep, deepMinutes: deep,
+            quality: score(asleep: asleep, deep: deep, length: length, penalty: penalty),
+            stages: stages, manual: !creditShortRests)
+    }
+
+    /// What a night's stages add up to. A stretch of rest under 75 minutes cannot have
+    /// been deep, so it becomes light and counts for half: getting to sleep and
+    /// waking take time. Returns the minutes credited as asleep and as deep.
+    static func credit(_ stages: inout [SleepStage]) -> (asleep: Int, deep: Int) {
+        var asleep = 0, deep = 0
+        for run in runs(stages.map { $0 != .awake }) where run.value {
+            if run.range.count < shortestRestfulStretch {
+                for i in run.range { stages[i] = .light }
+                asleep += run.range.count / 2
+            } else {
+                asleep += run.range.count
+                deep += run.range.filter { stages[$0] == .deep }.count
+            }
+        }
+        return (asleep, deep)
     }
 
     private static func score(asleep: Int, deep: Int, length: Int, penalty: Double) -> Int {
@@ -241,16 +261,7 @@ public enum SleepDetector {
             // Getting to sleep and waking take time: a stretch of less than 75 minutes
             // cannot have been deep, and counts for half.
             var stages = span.map { state[$0] }
-            var credited = 0, creditedDeep = 0
-            for run in runs(stages.map { $0 != .awake }) where run.value {
-                if run.range.count < shortestRestfulStretch {
-                    for i in run.range { stages[i] = .light }
-                    credited += run.range.count / 2
-                } else {
-                    credited += run.range.count
-                    creditedDeep += run.range.filter { stages[$0] == .deep }.count
-                }
-            }
+            let (credited, creditedDeep) = credit(&stages)
             let quality = score(
                 asleep: credited, deep: creditedDeep, length: length, penalty: penalty)
             found.append(SleepSession(

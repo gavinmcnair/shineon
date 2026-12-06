@@ -59,6 +59,7 @@ extension ShineDatabase {
             formatter.locale = Locale(identifier: "en_US_POSIX")
             formatter.dateFormat = "yyyy-MM-dd"
             let corrections = try self.corrections(serial: serial)
+            let tapMeans = try self.tapMeans()
             var found: [Int64] = []
             var from = Int64.max, until = Int64.min
             for row in days {
@@ -68,9 +69,8 @@ extension ShineDatabase {
                 until = max(until, Int64(interval.end.timeIntervalSince1970) / 60)
                 let around = DateInterval(start: interval.start - 86400, end: interval.end)
                 let nights = DayReport.filled(try minutes(serial: serial, in: around))
-                let sessions = SleepDetector.applying(
-                    corrections, to: SleepDetector.sessions(nights, calendar: calendar),
-                    minutes: nights)
+                let sessions = DayReport.nightSessions(
+                    nights, corrections: corrections, tapMeans: tapMeans, calendar: calendar)
                 for s in sessions where s.end > interval.start && s.end <= interval.end {
                     found += Self.movementInBed(s, in: nights)
                         .map { Int64($0.timeIntervalSince1970) / 60 }

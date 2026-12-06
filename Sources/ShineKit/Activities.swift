@@ -27,7 +27,7 @@ public enum ActivityKind: String, CaseIterable, Identifiable, Sendable {
 
     /// What a triple tap can be set to mean.
     public static let tapChoices: [ActivityKind] =
-        [.run, .cycle, .swim, .walk, .tennis, .basketball, .soccer]
+        [.run, .cycle, .swim, .walk, .tennis, .basketball, .soccer, .sleep]
     /// What a session can be labelled as by hand.
     public static let manualChoices: [ActivityKind] =
         [.walk, .run, .cycle, .swim, .soccer, .tennis, .basketball, .yoga, .dancing]
