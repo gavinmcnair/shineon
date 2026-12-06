@@ -49,8 +49,9 @@ struct PanelView: View {
         .frame(width: 330, height: height ?? Self.height)
     }
 
+    /// Most of the screen below the menu bar, so that less has to scroll.
     private static var height: CGFloat {
-        min(660, (NSScreen.main?.visibleFrame.height ?? 700) - 20)
+        max(480, ((NSScreen.main?.visibleFrame.height ?? 800) * 0.85).rounded())
     }
 
     @ViewBuilder private var content: some View {
