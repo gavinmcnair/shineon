@@ -75,6 +75,10 @@ public struct ActivitySession: Equatable, Identifiable, Sendable {
     public var manual = false
     public var id: Date { start }
     public var duration: TimeInterval { end.timeIntervalSince(start) }
+    /// Untagged movement too short or gentle to be a full activity: a walk to the shops.
+    public var isShortWalk: Bool {
+        tag == nil && !manual && points < ActivityDetector.autoMinimumPoints
+    }
 
     /// Some activities are worth other points than the tracker counted.
     mutating func adjustForTag() {
@@ -85,7 +89,11 @@ public struct ActivitySession: Equatable, Identifiable, Sendable {
 
 /// Activity detection and triple-tap tagging, following the official app.
 public enum ActivityDetector {
-    private static let autoMinimumPoints = 125
+    /// A full activity needs this many raw points (about 500 steps of walking).
+    static let autoMinimumPoints = 125
+    /// A short walk, kept as a lighter tier, needs this many (about 300 steps) over
+    /// at least three minutes, which the segmenting already requires.
+    static let shortWalkMinimumPoints = 75
 
     /// `minutes` must be one local day, in time order. A triple tap from up to 15
     /// minutes before a detected session until its end tags it as `tapMeans`.
@@ -110,7 +118,7 @@ public enum ActivityDetector {
                 steps: slice.reduce(0) { $0 + $1.steps },
                 points: slice.reduce(0) { $0 + $1.points },
                 tag: tagged && tapMeans != .sleep ? tapMeans : nil)
-            let minimum = session.tag?.minimumPoints ?? autoMinimumPoints
+            let minimum = session.tag?.minimumPoints ?? shortWalkMinimumPoints
             session.adjustForTag()
             if session.points >= minimum { found.append(session) }
         }

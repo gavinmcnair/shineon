@@ -40,7 +40,8 @@ struct TimelineRow: View {
             return ("sun.horizon.fill", Theme.violet, "Woke up",
                     "after \(Duration.text(night.asleepMinutes)) asleep")
         case .activity(let session, let intensity):
-            let title = session.tag?.rawValue ?? "\(intensity.rawValue) activity"
+            let title = session.tag?.rawValue
+                ?? (session.isShortWalk ? "Short walk" : "\(intensity.rawValue) activity")
             let parts = [
                 "\(Int(session.duration / 60)) min",
                 event.distanceKm.map { daemon.distanceUnit.format(km: $0) },

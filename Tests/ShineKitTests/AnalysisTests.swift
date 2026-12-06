@@ -25,14 +25,20 @@ final class AnalysisTests: XCTestCase {
         }
     }
 
-    func testActivityDetectionAndTagging() {
+    func testActivityDetectionAndTagging() throws {
         let auto = ActivityDetector.sessions(walk(minutes: 7), tapMeans: .cycle)
         XCTAssertEqual(auto.map(\.points), [140])
         XCTAssertEqual(auto.map(\.steps), [560])
         XCTAssertEqual(auto.first?.duration, 420)
         XCTAssertNil(auto.first?.tag)
-        // Too few points to count by itself.
-        XCTAssertEqual(ActivityDetector.sessions(walk(minutes: 6), tapMeans: .run), [])
+        XCTAssertFalse(try XCTUnwrap(auto.first).isShortWalk)
+        // Below a full activity, but a short walk.
+        let short = ActivityDetector.sessions(walk(minutes: 6), tapMeans: .run)
+        XCTAssertEqual(short.map(\.points), [120])
+        XCTAssertEqual(short.first?.isShortWalk, true)
+        XCTAssertEqual(ActivityDetector.sessions(walk(minutes: 4), tapMeans: .run).count, 1)
+        // Too few points to count at all.
+        XCTAssertEqual(ActivityDetector.sessions(walk(minutes: 3), tapMeans: .run), [])
 
         let cycled = ActivityDetector.sessions(walk(minutes: 7, tapAt: 3), tapMeans: .cycle)
         XCTAssertEqual(cycled.map(\.points), [210])

@@ -42,6 +42,7 @@ detected.
 | Food pictures | Optional | Not built | Little use |
 | Age | From date of birth | From birth year | At most a small calorie difference |
 | Showing the tracker | Its own button | "Make it light up" also syncs | Not built separately |
+| Short walks | Below 125 raw points, nothing | From 75 raw points (about 300 steps) over 3 minutes, shown as a short walk | Small walks are worth seeing |
 | Steps while asleep | Not known | Left out of step and point totals unless 20+ within 3 minutes | Rolling over registers as steps |
 | Short walks in the night | Not known | Under 100 steps between two good stretches of sleep do not end it | Toilet trips are normal |
 | Short rests | Counted in full | Under 75 minutes counts half, never deep | Getting to sleep and waking take time |

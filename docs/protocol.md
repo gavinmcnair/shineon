@@ -307,7 +307,7 @@ compared with the official app's results.
 ### Activity
 
 A session is a run of minutes of sustained effort, judged on points with a decaying
-score, merged when close together. It counts if it reaches **125 raw points**.
+score, merged when close together. It counts as an activity at **125 raw points**, and as a lighter "short walk" from **75** (Shine On!'s own addition).
 Triple-tapping the tracker tags the session that follows (within 15 minutes) as a chosen
 sport, and then different minimums and points per step apply (run 84 points, cycling
 32 points at 0.375 points per step, tennis 32 at 1.25, and so on; see
