@@ -1,4 +1,4 @@
-# shineon
+# Shine On!
 
 A macOS menu bar companion for original Misfit Shine activity trackers. No cloud:
 everything stays on this Mac, in
