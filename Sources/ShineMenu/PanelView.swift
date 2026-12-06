@@ -39,19 +39,18 @@ struct PanelView: View {
             }
             // One height for every page. A panel that changes height drifts away from
             // the menu bar, so longer pages scroll instead.
-            ScrollView {
+            MoreBelow {
                 VStack(alignment: .leading, spacing: 10) { content }
             }
-            .scrollIndicators(.automatic)
             .id(page.key) // each page opens at its top
         }
         .padding(14)
         .frame(width: 330, height: height ?? Self.height)
     }
 
-    /// Most of the screen below the menu bar, so that less has to scroll.
+    /// 90% of the screen below the menu bar, so that less has to scroll.
     private static var height: CGFloat {
-        max(480, ((NSScreen.main?.visibleFrame.height ?? 800) * 0.85).rounded())
+        max(480, ((NSScreen.main?.visibleFrame.height ?? 800) * 0.90).rounded())
     }
 
     @ViewBuilder private var content: some View {
