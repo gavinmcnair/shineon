@@ -4,6 +4,10 @@ A macOS menu bar companion for original Misfit Shine activity trackers. No cloud
 everything stays on this Mac, in
 `~/Library/Application Support/shineon/shineon.sqlite`.
 
+<p align="center">
+  <img src="docs/screenshot.png" width="330" alt="The menu bar panel: steps today, a goal ring, a graph by hour, distance and calories">
+</p>
+
 ## Run
 
     ./scripts/build-app.sh && open build/Shine.app
