@@ -123,6 +123,16 @@ final class AnalysisTests: XCTestCase {
         XCTAssertEqual(found.end, plain.end)
     }
 
+    /// A tap just before hard exercise tags the exercise; it is not a bedtime.
+    func testTapBeforeExerciseIsNotAboutSleep() throws {
+        var minutes = night(restlessEvery: 45)
+        // Hard exercise from 22:05 to 22:45, in the evening, with a tap just before.
+        for i in 5..<45 { minutes[i].steps = 160; minutes[i].points = 50 }
+        minutes[2].tripleTap = true
+        let found = TapSleep.resolve(SleepDetector.sessions(minutes), minutes: minutes)
+        XCTAssertTrue(found.used.isEmpty)
+    }
+
     func testDayReportCombinesStoredMinutes() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }

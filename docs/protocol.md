@@ -225,7 +225,7 @@ Records begin at byte 16. Byte 0 of each record is a **marker** that fixes its l
 | `205` | 6 | Unknown, skipped |
 | `206` | 4 | Unknown, skipped |
 | `208`, `209` | | Never valid; treat as corrupt |
-| `215` | 2 | **Triple tap summary**: the next minute record was a triple tap. Shine On! uses it as a tag for an activity, or as a bedtime and wake-up mark |
+| `215` | 2 | **Triple tap summary**: the next minute record was a triple tap. Shine On! reads it as an exercise tag near hard exercise, and otherwise as a bedtime or wake-up mark |
 | `220` | 6 | **One minute, wide counters**: u16 steps at +2, u16 points at +4 |
 | anything else | 2 | Other taps, sessions or unknown; skipped |
 

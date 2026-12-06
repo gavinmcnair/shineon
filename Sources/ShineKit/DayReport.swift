@@ -25,19 +25,36 @@ public struct DayReport: Equatable, Sendable {
         let corrections = try database.corrections(serial: serial)
             .filter { $0.start < near.end && $0.end > near.start }
         // A corrected session may run past midnight, so it needs the next day too.
-        let wide = corrections.contains { $0.subject == .activity }
+        var wide = corrections.contains { $0.subject == .activity }
             ? try database.minutes(serial: serial, in: near) : minutes
+        var today = minutes
+        if minutes.contains(where: \.tripleTap) {
+            // Triple taps about going to bed or waking are not exercise tags, and a
+            // bedtime tap belongs to a night that ends tomorrow.
+            let span = DateInterval(start: near.start, end: near.end)
+            let nights = filled(try database.minutes(serial: serial, in: span))
+            let used = TapSleep.resolve(
+                SleepDetector.sessions(nights, calendar: calendar), minutes: nights,
+                calendar: calendar).used
+            func without(_ list: [Minute]) -> [Minute] {
+                list.map { m in
+                    var m = m
+                    if used.contains(m.start) { m.tripleTap = false }
+                    return m
+                }
+            }
+            today = without(minutes)
+            wide = without(wide)
+        }
         report.activities = ActivityDetector.applying(
             corrections,
-            to: ActivityDetector.sessions(minutes, tapMeans: try database.tapMeans()),
+            to: ActivityDetector.sessions(today, tapMeans: try database.tapMeans()),
             minutes: wide
         ).filter { $0.start >= interval.start && $0.start < interval.end }
 
         let around = DateInterval(start: interval.start - 86400, end: interval.end)
         let nights = filled(try database.minutes(serial: serial, in: around))
-        let known = nightSessions(
-            nights, corrections: corrections, tapMeans: try database.tapMeans(),
-            calendar: calendar)
+        let known = nightSessions(nights, corrections: corrections, calendar: calendar)
         report.sleep = known.filter { $0.end > interval.start && $0.end <= interval.end }
         if report.sleep.isEmpty,
            let span = SleepSuggestion.night(nights, endingOn: day, calendar: calendar) {
@@ -69,16 +86,14 @@ public struct DayReport: Equatable, Sendable {
         return report
     }
 
-    /// Nights found in `nights`: detected, then anchored by triple taps when taps mean
-    /// sleep, then changed by the user's corrections.
+    /// Nights found in `nights`: detected, then anchored by triple taps about sleep,
+    /// then changed by the user's corrections.
     static func nightSessions(
-        _ nights: [Minute], corrections: [Correction], tapMeans: ActivityKind,
-        calendar: Calendar
+        _ nights: [Minute], corrections: [Correction], calendar: Calendar
     ) -> [SleepSession] {
-        var found = SleepDetector.sessions(nights, calendar: calendar)
-        if tapMeans == .sleep {
-            found = TapSleep.apply(to: found, minutes: nights, calendar: calendar)
-        }
+        let found = TapSleep.apply(
+            to: SleepDetector.sessions(nights, calendar: calendar), minutes: nights,
+            calendar: calendar)
         return SleepDetector.applying(corrections, to: found, minutes: nights)
     }
 

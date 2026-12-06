@@ -21,11 +21,10 @@ struct TipsCard: View {
             if open {
                 tip("hand.tap", "Tap",
                     "Tap it firmly, twice, to see your progress and the time.")
-                tip(daemon.tapMeans == .sleep ? "moon.zzz" : "figure.run", "Triple tap",
-                    daemon.tapMeans == .sleep
-                    ? "When you go to bed, and again when you wake up, to mark your night."
-                    : "At the start of an exercise, or during it, to tag it as "
-                    + "\(daemon.tapMeans.rawValue.lowercased()).")
+                tip("figure.run", "Triple tap",
+                    "Before an exercise, to tag it as \(daemon.tapMeans.rawValue.lowercased()). "
+                    + "When you go to bed, and again when you wake, it marks your night "
+                    + "instead.")
                 tip("applewatch", "Wearing it",
                     "On the wrist for most things. Clipped to a shoe it counts cycling "
                     + "better, and can suit running and football.")
