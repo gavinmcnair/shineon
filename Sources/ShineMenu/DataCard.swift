@@ -1,4 +1,5 @@
 import AppKit
+import ShineKit
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -25,6 +26,13 @@ struct DataCard: View {
                 + "adds what's missing.")
                 .font(.caption2).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+            Button("Show daily backups") {
+                try? FileManager.default.createDirectory(
+                    at: AutoBackup.folder, withIntermediateDirectories: true)
+                NSWorkspace.shared.open(AutoBackup.folder)
+            }
+            .buttonStyle(.link)
+            .font(.caption)
             if let notice = daemon.dataNotice {
                 Text(notice).font(.caption).fixedSize(horizontal: false, vertical: true)
             }

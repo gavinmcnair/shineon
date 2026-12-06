@@ -52,6 +52,40 @@ final class AnalysisTests: XCTestCase {
         }
     }
 
+    /// A trip to the toilet in the night, with few steps, is time awake within the
+    /// night, not the end of it.
+    func testShortWalkInTheNightDoesNotEndTheSleep() throws {
+        var minutes = night(restlessEvery: 45)
+        let plain = try XCTUnwrap(SleepDetector.sessions(minutes).first)
+        for i in 250..<290 {
+            minutes[i].variance = 10000
+            minutes[i].steps = i < 252 ? 20 : 1
+        }
+        let found = SleepDetector.sessions(minutes)
+        XCTAssertEqual(found.count, 1)
+        let night = try XCTUnwrap(found.first)
+        XCTAssertEqual(night.end, plain.end)
+        XCTAssertLessThan(night.asleepMinutes, plain.asleepMinutes - 30)
+        // A long walk ends it, as before.
+        for i in 250..<290 { minutes[i].steps = 12 }
+        XCTAssertNotEqual(SleepDetector.sessions(minutes).first?.end, plain.end)
+    }
+
+    /// Lying in bed before sleep is rest, but only half of it counts, and never as deep.
+    func testShortRestfulStretchCountsForHalf() throws {
+        var minutes = night(restlessEvery: 45)
+        // Two spells awake, 50 minutes apart.
+        for i in Array(150..<170) + Array(220..<240) {
+            minutes[i].variance = 10000
+            minutes[i].steps = 1
+        }
+        let night = try XCTUnwrap(SleepDetector.sessions(minutes).first)
+        let first = Int(minutes[172].start.timeIntervalSince(night.start) / 60)
+        XCTAssertFalse(night.stages[first..<(first + 46)].contains(.deep))
+        let counted = night.stages.filter { $0 != .awake }.count
+        XCTAssertLessThan(night.asleepMinutes, counted - 20)
+    }
+
     func testDayReportCombinesStoredMinutes() throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -96,9 +130,14 @@ final class AnalysisTests: XCTestCase {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "UTC")!
         func at(_ hour: Int) -> Bool {
-            QuietHours.contains(Date(timeIntervalSince1970: Double(hour * 3600)), calendar: calendar)
+            QuietHours().contains(Date(timeIntervalSince1970: Double(hour * 3600)), calendar: calendar)
         }
         XCTAssertEqual([21, 22, 0, 6, 7].map(at), [false, true, true, true, false])
+        let day = QuietHours(from: 1, until: 3)
+        let two = Date(timeIntervalSince1970: 7200)
+        XCTAssertTrue(day.contains(two, calendar: calendar))
+        XCTAssertFalse(day.contains(two + 7200, calendar: calendar))
+        XCTAssertFalse(QuietHours(from: 5, until: 5).contains(two + 3 * 3600, calendar: calendar))
     }
 
     /// A night that starts after midnight, reported on the day it ends.
@@ -115,6 +154,64 @@ final class AnalysisTests: XCTestCase {
         try db.merge(minutes, serial: "A")
         let report = try DayReport.make(database: db, serial: "A", day: bed)
         XCTAssertEqual(report.sleep.map(\.asleepMinutes), [420])
+    }
+
+    /// Motionless but worn: readings a little above the noise floor, hardly stirring.
+    private func stillSleeper(variance: (Int) -> Int) -> [Minute] {
+        night(restlessEvery: 10_000).enumerated().map { i, m in
+            var m = m
+            if m.steps == 0 { m.variance = variance(i) }
+            return m
+        }
+    }
+
+    /// A still sleeper who stirs now and then. One who hardly stirs at all is still
+    /// missed, by the official app's rule that a night must have some restlessness.
+    func testStillSleeperWhoStirsKeepsTheNight() throws {
+        let found = SleepDetector.sessions(stillSleeper { i in
+            i % 45 < 2 ? 120 : (i % 3 == 0 ? 2 : 6 + i % 9)
+        })
+        XCTAssertEqual(found.count, 1)
+        XCTAssertGreaterThan(try XCTUnwrap(found.first).asleepMinutes, 360)
+    }
+
+    func testMotionlessSleeperIsOfferedTheNight() throws {
+        let minutes = stillSleeper { i in i % 3 == 0 ? 2 : 6 + i % 9 }
+        XCTAssertTrue(SleepDetector.sessions(minutes).isEmpty)
+        let day = minutes.last!.start
+        let span = try XCTUnwrap(SleepSuggestion.night(minutes, endingOn: day))
+        XCTAssertEqual(span.start, minutes[60].start)
+        XCTAssertEqual(span.duration, 420 * 60, accuracy: 600)
+        // Nothing is offered for a tracker lying on its own.
+        XCTAssertNil(SleepSuggestion.night(stillSleeper { _ in 2 }, endingOn: day))
+    }
+
+    func testNoNightIsOfferedWhileStillBeingSleptOrForAnEvening() {
+        let minutes = stillSleeper { i in i % 3 == 0 ? 2 : 6 + i % 9 }
+        // Downloaded only part way through the night.
+        let partial = Array(minutes.prefix(300))
+        XCTAssertNil(SleepSuggestion.night(partial, endingOn: partial.last!.start))
+        // Quiet from 23:00 but up again before the night could be over.
+        let evening = minutes.enumerated().map { i, m in
+            i < 270 ? m : Minute(start: m.start, steps: 30, points: 10, variance: 400)
+        }
+        XCTAssertNil(SleepSuggestion.night(evening, endingOn: evening.last!.start))
+    }
+
+    func testBumpsOnATableDoNotMakeItSleep() {
+        let found = SleepDetector.sessions(stillSleeper { i in i % 100 == 50 ? 20 : 2 })
+        XCTAssertTrue(found.isEmpty)
+    }
+
+    func testTrackerLeftOnATableIsNotSleep() {
+        XCTAssertTrue(SleepDetector.sessions(stillSleeper { i in i % 97 == 0 ? 3 : 2 }).isEmpty)
+    }
+
+    func testEnteredNightCountsStillnessAsSleep() {
+        let minutes = stillSleeper { _ in 2 }
+        let start = minutes[120].start
+        let night = SleepDetector.session(from: start, to: start + 300 * 60, minutes: minutes)
+        XCTAssertGreaterThan(night.asleepMinutes, 290)
     }
 
     func testSleepNight() {

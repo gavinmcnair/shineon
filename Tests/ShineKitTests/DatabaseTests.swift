@@ -128,6 +128,32 @@ final class DatabaseTests: XCTestCase {
         XCTAssertThrowsError(try target.importBackup(from: junk))
     }
 
+    func testMovementInBedIsNotCountedAsSteps() throws {
+        let db = try ShineDatabase(url: folder.appendingPathComponent("bed.sqlite"))
+        let calendar = Calendar.current
+        let start = calendar.date(byAdding: .day, value: -3, to: calendar.startOfDay(for: Date()))!
+            + 22 * 3600
+        // An hour up, seven hours' sleep, then up again.
+        var minutes: [ActivityMinute] = (0..<600).map { i in
+            let up = i < 60 || i >= 540
+            return ActivityMinute(
+                start: start + Double(i * 60), steps: up ? 20 : 0, points: up ? 5 : 0,
+                variance: up ? 10000 : (i % 45 < 2 ? 120 : 6 + i % 9))
+        }
+        // Rolling over, then a trip to the bathroom.
+        minutes[240].steps = 4
+        for i in 300..<303 { minutes[i].steps = 12 }
+        try db.merge(minutes, serial: "A")
+        try db.refreshAsleep()
+        let expected = 120 * 20 + 36
+        XCTAssertEqual(try db.dailyTotals(serial: "A").reduce(0) { $0 + $1.steps }, expected)
+        XCTAssertEqual(try db.history(serial: "A")?.steps, expected)
+        // The recording itself is untouched.
+        let raw = try db.minutes(
+            serial: "A", in: DateInterval(start: start - 3600, end: start + 86400))
+        XCTAssertEqual(raw.reduce(0) { $0 + $1.steps }, expected + 4)
+    }
+
     func testStepGoal() throws {
         let db = try ShineDatabase(url: folder.appendingPathComponent("goal.sqlite"))
         XCTAssertNil(try db.stepGoal(serial: "A"))

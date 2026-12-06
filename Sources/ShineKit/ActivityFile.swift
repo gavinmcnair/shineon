@@ -32,6 +32,29 @@ public struct ActivityFile: Equatable, Sendable {
         case badRecord(offset: Int)
     }
 
+    /// The file with everything dated before the tracker could have recorded it moved
+    /// by `seconds`. Times already right, as after a clock change inside the file,
+    /// stay put.
+    public func repaired(by seconds: TimeInterval) -> ActivityFile {
+        guard seconds != 0 else { return self }
+        func fix(_ date: Date) -> Date {
+            date < ClockRepair.earliestReal ? date + seconds : date
+        }
+        return ActivityFile(
+            start: fix(start), offsetMinutes: offsetMinutes,
+            minutes: minutes.map { m in
+                var moved = m
+                moved.start = fix(m.start)
+                return moved
+            })
+    }
+
+    private init(start: Date, offsetMinutes: Int, minutes: [ActivityMinute]) {
+        self.start = start
+        self.offsetMinutes = offsetMinutes
+        self.minutes = minutes
+    }
+
     public init(data: Data) throws {
         let b = [UInt8](data)
         guard b.count >= 20 else { throw Failure.tooShort }

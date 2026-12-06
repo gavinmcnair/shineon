@@ -8,12 +8,23 @@ struct StepsChart: View {
     let buckets: [StepsBucket]
     @Binding var period: Period
     @Binding var anchor: Date
+    /// The day graph can show points by quarter hour, as the official app did.
+    @AppStorage("dayGraphPoints") private var showPoints = false
 
     var body: some View {
         let interval = period == .forever
             ? extent : period.interval(containing: anchor)
         let earlier = daemon.neighbour(serial, period, of: anchor, earlier: true)
         let later = daemon.neighbour(serial, period, of: anchor, earlier: false)
+
+        let points = period == .day && showPoints
+        let shown = points ? daemon.quarterHours(serial, day: anchor) : buckets
+
+        // Bars are days only in these two, so only there can a daily goal be drawn.
+        let goal: Int? = period == .week || period == .month
+            ? daemon.goal(serial, on: min(Date(), interval.end - 1))
+                .flatMap { $0.unit == .steps ? $0.value : nil }
+            : nil
 
         VStack(spacing: 8) {
             Picker("Period", selection: $period) {
@@ -28,23 +39,49 @@ struct StepsChart: View {
                 Spacer()
                 arrow("chevron.right", to: later)
             }
-            Chart(buckets) { entry in
-                BarMark(
-                    x: .value("Time", entry.start, unit: period.bucket),
-                    y: .value("Steps", entry.steps))
-                    .foregroundStyle(Theme.bars)
-                    .cornerRadius(3)
+            Chart {
+                ForEach(shown) { entry in
+                    if points {
+                        BarMark(
+                            x: .value("Time", entry.start.addingTimeInterval(450)),
+                            y: .value("Points", entry.steps), width: .fixed(2.2))
+                            .foregroundStyle(Theme.bars)
+                    } else {
+                        BarMark(
+                            x: .value("Time", entry.start, unit: period.bucket),
+                            y: .value("Steps", entry.steps))
+                            .foregroundStyle(Theme.bars)
+                            .cornerRadius(3)
+                    }
+                }
+                if let goal {
+                    RuleMark(y: .value("Goal", goal))
+                        .foregroundStyle(Color.secondary)
+                        .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                        .annotation(position: .top, alignment: .leading, spacing: 1) {
+                            Text("goal").font(.system(size: 9)).foregroundStyle(.secondary)
+                        }
+                }
             }
             // The whole period is shown, so the position of a bar says when it was.
             .chartXScale(domain: interval.start...interval.end)
             .chartXAxis { axis }
-            .chartYScale(domain: 0...max(10, buckets.map(\.steps).max() ?? 0))
+            .chartYScale(domain: 0...max(10, shown.map(\.steps).max() ?? 0, (goal ?? 0) * 11 / 10))
             .frame(height: 110)
+            .padding(.leading, period == .forever ? 10 : 0)
             .overlay {
-                if buckets.allSatisfy({ $0.steps == 0 }) {
-                    Text(buckets.isEmpty ? "No data" : "No steps")
+                if shown.allSatisfy({ $0.steps == 0 }) {
+                    Text(shown.isEmpty ? "No data" : points ? "No points" : "No steps")
                         .font(.caption).foregroundStyle(.secondary)
                 }
+            }
+            if period == .day {
+                Button { showPoints.toggle() } label: {
+                    Text(showPoints ? "Points per 15 minutes · show steps"
+                         : "Steps per hour · show points")
+                        .font(.caption2).foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
             }
         }
         .card()
@@ -60,6 +97,7 @@ struct StepsChart: View {
     private func arrow(_ symbol: String, to date: Date?) -> some View {
         Button { if let date { anchor = date } } label: { Image(systemName: symbol) }
             .buttonStyle(.borderless)
+            .keyboardShortcut(symbol == "chevron.left" ? .leftArrow : .rightArrow, modifiers: [.command, .option])
             .disabled(date == nil)
     }
 

@@ -7,6 +7,10 @@ app=build/Shine.app
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS"
 cp "$(swift build -c release --show-bin-path)/ShineMenu" "$app/Contents/MacOS/ShineMenu"
+mkdir -p "$app/Contents/Resources"
+swift scripts/make-icon.swift build/Shine.iconset
+iconutil -c icns build/Shine.iconset -o "$app/Contents/Resources/Shine.icns"
+rm -rf build/Shine.iconset
 cat > "$app/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -14,6 +18,7 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <dict>
     <key>CFBundleIdentifier</key><string>local.shineon.menu</string>
     <key>CFBundleName</key><string>Shine</string>
+    <key>CFBundleIconFile</key><string>Shine</string>
     <key>CFBundleExecutable</key><string>ShineMenu</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>0.1</string>

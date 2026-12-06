@@ -21,8 +21,25 @@ public struct Minute: Equatable, Sendable {
 
 public enum ActivityKind: String, CaseIterable, Identifiable, Sendable {
     case run = "Run", cycle = "Cycle", swim = "Swim", walk = "Walk", tennis = "Tennis",
-         basketball = "Basketball", soccer = "Soccer", sleep = "Sleep"
+         basketball = "Basketball", soccer = "Soccer", sleep = "Sleep",
+         yoga = "Yoga", dancing = "Dancing"
     public var id: Self { self }
+
+    /// What a triple tap can be set to mean.
+    public static let tapChoices: [ActivityKind] =
+        [.run, .cycle, .swim, .walk, .tennis, .basketball, .soccer]
+    /// What a session can be labelled as by hand.
+    public static let manualChoices: [ActivityKind] =
+        [.walk, .run, .cycle, .swim, .soccer, .tennis, .basketball, .yoga, .dancing]
+
+    /// Where the official app suggested wearing the tracker for it.
+    public var wearOn: String {
+        switch self {
+        case .run, .walk, .soccer: return "wrist or shoe"
+        case .cycle: return "shoe"
+        default: return "wrist"
+        }
+    }
 
     /// Tagged points per step; nil leaves the tracker's points alone.
     var pointsPerStep: Double? {
@@ -31,7 +48,7 @@ public enum ActivityKind: String, CaseIterable, Identifiable, Sendable {
         case .cycle: return 0.375
         case .tennis: return 1.25
         case .soccer: return 0.875
-        case .run, .walk, .sleep: return nil
+        case .run, .walk, .sleep, .yoga, .dancing: return nil
         }
     }
 
@@ -40,7 +57,7 @@ public enum ActivityKind: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .run: return 84
         case .cycle, .swim, .tennis: return 32
-        case .walk: return 25
+        case .walk, .yoga, .dancing: return 25
         case .basketball: return 36
         case .soccer, .sleep: return 125
         }
@@ -54,8 +71,16 @@ public struct ActivitySession: Equatable, Identifiable, Sendable {
     public var points: Int
     /// Set when a triple tap tagged it; nil for automatically detected activity.
     public var tag: ActivityKind?
+    /// Added or changed by the user.
+    public var manual = false
     public var id: Date { start }
     public var duration: TimeInterval { end.timeIntervalSince(start) }
+
+    /// Some activities are worth other points than the tracker counted.
+    mutating func adjustForTag() {
+        guard let factor = tag?.pointsPerStep else { return }
+        points = min(Int(duration) * 162 / 60, Int(factor * Double(steps)))
+    }
 }
 
 /// Activity detection and triple-tap tagging, following the official app.
@@ -86,10 +111,7 @@ public enum ActivityDetector {
                 points: slice.reduce(0) { $0 + $1.points },
                 tag: tagged && tapMeans != .sleep ? tapMeans : nil)
             let minimum = session.tag?.minimumPoints ?? autoMinimumPoints
-            if let factor = session.tag?.pointsPerStep {
-                session.points = min(Int(session.duration) * 162 / 60,
-                                     Int(factor * Double(session.steps)))
-            }
+            session.adjustForTag()
             if session.points >= minimum { found.append(session) }
         }
         return merge(found)

@@ -6,6 +6,7 @@ struct SettingsView: View {
     @ObservedObject var daemon: SyncDaemon
     let about: (String) -> Void
     @State private var openAtLogin = SMAppService.mainApp.status == .enabled
+    @State private var editingProfile = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -33,24 +34,54 @@ struct SettingsView: View {
             .card(tint: Theme.violet)
 
             section("About you")
-            ProfileCard(daemon: daemon)
+            if editingProfile || daemon.profile == nil {
+                ProfileCard(daemon: daemon)
+                if daemon.profile != nil {
+                    Button("Done") { editingProfile = false }.controlSize(.small)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                }
+            } else {
+                profileSummary
+            }
 
-            section("General")
+            section("Syncing")
             VStack(alignment: .leading, spacing: 8) {
                 Toggle("Open at login", isOn: $openAtLogin)
                     .onChange(of: openAtLogin) { _, enabled in setOpenAtLogin(enabled) }
-                Toggle("No automatic syncs \(QuietHours.from):00–\(QuietHours.until):00", isOn: Binding(
+                Toggle("No automatic syncs overnight", isOn: Binding(
                     get: { daemon.quietOvernight }, set: { daemon.setQuietOvernight($0) }))
-                Picker("A triple tap tags", selection: Binding(
-                    get: { daemon.tapMeans }, set: { daemon.setTapMeans($0) })
-                ) {
-                    ForEach(ActivityKind.allCases.filter { $0 != .sleep }) {
-                        Text($0.rawValue).tag($0)
+                if daemon.quietOvernight {
+                    HStack {
+                        hour("From", \.from)
+                        hour("until", \.until)
                     }
+                    .font(.caption)
                 }
                 InfoRow("Watch timezone", daemon.timeZone.identifier)
             }
             .card(tint: Theme.teal)
+
+            section("Display and alerts")
+            VStack(alignment: .leading, spacing: 8) {
+                Picker("Menu bar shows", selection: Binding(
+                    get: { daemon.menuBarStyle }, set: { daemon.setMenuBarStyle($0) })
+                ) {
+                    ForEach(MenuBarStyle.allCases) { Text($0.rawValue).tag($0) }
+                }
+                Picker("A triple tap tags", selection: Binding(
+                    get: { daemon.tapMeans }, set: { daemon.setTapMeans($0) })
+                ) {
+                    ForEach(ActivityKind.tapChoices) { Text($0.rawValue).tag($0) }
+                }
+                Toggle("Notify me: goal, last night, low battery", isOn: Binding(
+                    get: { daemon.alertsEnabled }, set: { daemon.setAlertsEnabled($0) }))
+                if daemon.alertsRefused {
+                    Text("Allow notifications for Shine in System Settings, then try again.")
+                        .font(.caption2).foregroundStyle(Theme.coral)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .card(tint: Theme.amber)
 
             section("Your data")
             DataCard(daemon: daemon)
@@ -59,6 +90,47 @@ struct SettingsView: View {
                 Spacer()
                 Button("Quit Shine") { NSApplication.shared.terminate(nil) }
             }
+        }
+    }
+
+    /// The measurements in a line, until they need changing.
+    @ViewBuilder private var profileSummary: some View {
+        if let p = daemon.profile {
+            Button { editingProfile = true } label: {
+                HStack {
+                    Image(systemName: "person.crop.circle.fill").foregroundStyle(Theme.amber)
+                    Text(summary(p)).font(.callout)
+                    Spacer()
+                    Text("Edit").foregroundStyle(.secondary)
+                    Image(systemName: "chevron.right").foregroundStyle(.secondary)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .card(tint: Theme.amber)
+        }
+    }
+
+    private func summary(_ p: Profile) -> String {
+        guard daemon.bodyUnits == .imperial else {
+            return String(format: "%.0f cm · %.1f kg", p.heightCm, p.weightKg)
+        }
+        let height = Convert.feetAndInches(cm: p.heightCm)
+        return String(format: "%d′ %.0f″ · %.0f lb", height.feet, height.inches,
+                      Convert.pounds(kg: p.weightKg))
+    }
+
+    private func hour(_ title: String, _ key: WritableKeyPath<QuietHours, Int>) -> some View {
+        let hours = daemon.quietHours
+        return Picker(title, selection: Binding(
+            get: { hours[keyPath: key] },
+            set: { value in
+                var changed = hours
+                changed[keyPath: key] = value
+                daemon.setQuietHours(changed)
+            })
+        ) {
+            ForEach(0..<24, id: \.self) { Text("\($0):00").tag($0) }
         }
     }
 
@@ -120,7 +192,12 @@ struct AboutView: View {
                 InfoRow("Model", device.model ?? "—")
                 InfoRow("Firmware", device.firmware ?? "—")
                 InfoRow("Hardware", device.hardware ?? "—")
-                InfoRow("Battery", device.battery.map { "\($0)%" } ?? "—")
+                InfoRow("Battery", device.battery.map {
+                    "\($0)% · \(BatteryLevel(percent: $0).rawValue)"
+                } ?? "—")
+                if let days = daemon.batteryDaysLeft(device.serial) {
+                    InfoRow("Cell lasts about", days >= 14 ? "\(days / 7) weeks" : "\(days) days")
+                }
             }
             .card(tint: Theme.violet)
 
@@ -136,6 +213,13 @@ struct AboutView: View {
             }
             .card(tint: Theme.teal)
 
+            TipsCard(daemon: daemon)
+
+            Button { daemon.syncNow() } label: {
+                Label("Make it light up", systemImage: "lightbulb.fill")
+            }
+            .controlSize(.small)
+            .help("Finds this Shine, plays its sync animation and syncs")
             forgetControl
         }
     }

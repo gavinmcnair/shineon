@@ -1,9 +1,18 @@
+import AppKit
 import ShineKit
 import SwiftUI
 
 enum Page: Equatable {
     case home, settings
     case about(String)
+
+    var key: String {
+        switch self {
+        case .home: return "home"
+        case .settings: return "settings"
+        case .about(let serial): return "about " + serial
+        }
+    }
 }
 
 struct PanelView: View {
@@ -12,6 +21,9 @@ struct PanelView: View {
     /// The graph the main page opens on.
     var period = Period.day
     var editingGoal = false
+    /// The day the main page opens on, and a taller panel; both for previews.
+    var day: Date?
+    var height: CGFloat?
     @State private var selected: String?
 
     private var current: DeviceRecord? {
@@ -25,24 +37,39 @@ struct PanelView: View {
                 Text(error).font(.caption).foregroundStyle(.orange)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            switch page {
-            case .home:
-                if let device = current {
-                    HomeView(daemon: daemon, device: device, period: period, editingGoal: editingGoal)
-                        .id(device.serial)
-                } else {
-                    welcome
-                }
-            case .settings:
-                SettingsView(daemon: daemon) { page = .about($0) }
-            case .about(let serial):
-                if let device = daemon.devices.first(where: { $0.serial == serial }) {
-                    AboutView(daemon: daemon, device: device) { page = .settings }.id(serial)
-                }
+            // One height for every page. A panel that changes height drifts away from
+            // the menu bar, so longer pages scroll instead.
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) { content }
             }
+            .scrollIndicators(.automatic)
+            .id(page.key) // each page opens at its top
         }
         .padding(14)
-        .frame(width: 330)
+        .frame(width: 330, height: height ?? Self.height)
+    }
+
+    private static var height: CGFloat {
+        min(660, (NSScreen.main?.visibleFrame.height ?? 700) - 20)
+    }
+
+    @ViewBuilder private var content: some View {
+        switch page {
+        case .home:
+            if let device = current {
+                HomeView(daemon: daemon, device: device, period: period, pinned: day,
+                         editingGoal: editingGoal, openSettings: { page = .settings })
+                    .id(device.serial)
+            } else {
+                welcome
+            }
+        case .settings:
+            SettingsView(daemon: daemon) { page = .about($0) }
+        case .about(let serial):
+            if let device = daemon.devices.first(where: { $0.serial == serial }) {
+                AboutView(daemon: daemon, device: device) { page = .settings }.id(serial)
+            }
+        }
     }
 
     private var header: some View {
@@ -50,6 +77,7 @@ struct PanelView: View {
             if page != .home {
                 Button { back() } label: { Image(systemName: "chevron.left") }
                     .buttonStyle(.borderless)
+                    .keyboardShortcut("[")
             }
             VStack(alignment: .leading, spacing: 2) {
                 title
@@ -72,14 +100,16 @@ struct PanelView: View {
                         .foregroundStyle(.white)
                 }
                 .buttonStyle(.plain)
-                .help("Sync now")
+                .keyboardShortcut("r")
+                .help("Sync now (⌘R)")
             }
             if page == .home {
                 Button { page = .settings } label: {
                     Image(systemName: "gearshape.fill").font(.title3)
                 }
                 .buttonStyle(.borderless)
-                .help("Settings")
+                .keyboardShortcut(",")
+                .help("Settings (⌘,)")
             }
         }
     }

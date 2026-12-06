@@ -27,7 +27,8 @@ struct GoalEditor: View {
                 presets([5000, 8000, 10000, 12000], selected: steps) {
                     daemon.setStepGoal($0, serial: serial)
                 }
-                note("The lights on the watch still follow its points goal.")
+                note("Your typical day: \(daemon.records(serial).averageSteps.formatted()) steps. "
+                     + "The lights on the watch still follow its points goal.")
             } else if let points = settings.goal {
                 stepper("\(points.formatted()) points a day", value: points,
                         range: 100...10000, by: 100) { value in
@@ -40,6 +41,14 @@ struct GoalEditor: View {
                      : "Shared with the lights on the watch.")
             } else {
                 note("Sync once to read the watch's points goal.")
+            }
+            Divider()
+            let sleep = daemon.sleepGoalMinutes
+            Stepper(value: Binding(get: { sleep }, set: { daemon.setSleepGoalMinutes($0) }),
+                    in: 240...720, step: 15) {
+                Text("\(Duration.text(sleep)) of sleep a night")
+                    .font(.callout.weight(.semibold))
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
         .card(tint: Theme.coral)
@@ -68,5 +77,6 @@ struct GoalEditor: View {
 
     private func note(_ text: String) -> some View {
         Text(text).font(.caption2).foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
     }
 }

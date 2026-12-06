@@ -59,6 +59,8 @@ Then ask the user to turn on **Settings > Open at login** in the panel.
 - After the first signed build, or a change of identity, expect one prompt. The user
   clicks **Allow**. Do not click it for them, reset or edit the TCC database, or change
   certificate trust settings.
+- If `scripts/build-app.sh` seems to hang at `codesign`, a keychain dialog is waiting
+  on screen. The user answers it; do not retry in a loop or work around it.
 - If prompts continue, check `codesign -d -r- /Applications/Shine.app`: the requirement
   should name a certificate, not a `cdhash`.
 - The `shined` command-line tool is covered by the terminal's Bluetooth permission.
@@ -67,7 +69,11 @@ Then ask the user to turn on **Settings > Open at login** in the panel.
   is a different problem; ask the user for its exact wording.
 
 ## Agent Workflow Instructions
+- A Shine 2 is untested. Before first contact read `docs/shine2-notes.md`: quit the menu
+  bar app, run `shined discover` first, and keep `DeviceSupport.isTested` false for it
+  until a download and the file format have been verified. Never send reset, OTA or
+  erase commands to it exploratively.
 - Before modifying BLE command payloads, verify the target device's discovered Service and Characteristic UUIDs from the user's hardware logs, as Shine 1 and Shine 2 firmware revisions may differ.
 - Provide copy-pasteable Swift code with clear instructions for running via Xcode (`Command Line Tool` or `macOS App`) or `swift build`.
 - Never store or transmit user health/step data to external servers; keep all synced logs local (e.g., JSON or CSV on disk).
-
+- Sleep and step rules to keep in mind: still sleepers are kept unless the readings look like a tracker on a table (`Sleep.swift`); steps inside a sleep session are left out of step and point totals unless 20+ come within 3 minutes (`Database+Asleep.swift`, a rebuildable cache table `asleep`); a night is not ended by up to 90 minutes awake with under 100 steps between two good stretches; rest under 75 minutes counts half. See docs/coverage.md.

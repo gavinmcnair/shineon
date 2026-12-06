@@ -7,12 +7,14 @@ struct ShineMenuApp: App {
     @StateObject private var daemon: SyncDaemon
 
     init() {
+        var live = true
         #if DEBUG
         if let folder = ProcessInfo.processInfo.environment["SHINE_PREVIEW"] {
+            live = false // previews must never touch Bluetooth
             Preview.renderAndExit(into: URL(fileURLWithPath: folder))
         }
         #endif
-        _daemon = StateObject(wrappedValue: SyncDaemon())
+        _daemon = StateObject(wrappedValue: SyncDaemon(live: live))
         if CommandLine.arguments.contains("--open-at-login") {
             LoginItem.enable()
         }
@@ -21,7 +23,6 @@ struct ShineMenuApp: App {
     var body: some Scene {
         MenuBarExtra {
             PanelView(daemon: daemon)
-                .background(TopAnchor())
         } label: {
             MenuBarIcon(spinner: daemon.spinner)
         }

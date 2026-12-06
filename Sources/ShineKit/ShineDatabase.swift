@@ -17,17 +17,23 @@ public struct HistorySummary: Equatable, Sendable {
 /// All local storage: registered trackers, minute-by-minute activity, and every
 /// downloaded file exactly as received.
 public final class ShineDatabase: @unchecked Sendable {
+    /// `SHINE_DATA` points development runs at a copy, away from the real history.
     public static var dataDirectory: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        if let path = ProcessInfo.processInfo.environment["SHINE_DATA"], !path.isEmpty {
+            return URL(fileURLWithPath: path, isDirectory: true)
+        }
+        return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("shineon", isDirectory: true)
     }
 
-    private enum Value {
+    enum Value {
         case int(Int64), real(Double), text(String), blob(Data), null
     }
 
-    private let lock = NSRecursiveLock()
-    private var handle: OpaquePointer?
+    let lock = NSRecursiveLock()
+    private(set) var handle: OpaquePointer?
+    /// Time zone changes, kept until another file arrives.
+    var zoneCache: [String: (files: Int64, changes: [(at: Date, minutes: Int)])] = [:]
 
     public init(url: URL = ShineDatabase.dataDirectory.appendingPathComponent("shineon.sqlite"))
         throws {
@@ -54,36 +60,109 @@ public final class ShineDatabase: @unchecked Sendable {
                 serial TEXT PRIMARY KEY, goal INTEGER, tap_display INTEGER,
                 triple_tap INTEGER, pending INTEGER NOT NULL DEFAULT 0)
             """)
+        try run("""
+            CREATE TABLE IF NOT EXISTS corrections (
+                id TEXT PRIMARY KEY, serial TEXT NOT NULL, subject TEXT NOT NULL,
+                start REAL NOT NULL, end REAL NOT NULL, kind TEXT, removed INTEGER NOT NULL)
+            """)
+        try run("""
+            CREATE TABLE IF NOT EXISTS goal_history (
+                serial TEXT NOT NULL, day TEXT NOT NULL, unit TEXT NOT NULL,
+                value INTEGER NOT NULL, PRIMARY KEY (serial, day))
+            """)
+        try run("""
+            CREATE TABLE IF NOT EXISTS file_offsets (
+                serial TEXT NOT NULL, sha256 TEXT NOT NULL, seconds REAL NOT NULL,
+                PRIMARY KEY (serial, sha256))
+            """)
+        try run("CREATE TABLE IF NOT EXISTS deleted (id TEXT PRIMARY KEY)")
+        try run("""
+            CREATE TABLE IF NOT EXISTS journal (
+                id TEXT PRIMARY KEY, kind TEXT NOT NULL, at REAL NOT NULL, value TEXT NOT NULL)
+            """)
+        try run("""
+            CREATE TABLE IF NOT EXISTS battery_log (
+                serial TEXT NOT NULL, at REAL NOT NULL, percent INTEGER NOT NULL,
+                PRIMARY KEY (serial, at))
+            """)
+        try createAsleepTable()
         try migrate()
     }
 
     deinit { sqlite3_close(handle) }
 
     /// Raise this when what is derived from raw files changes.
-    private static let schema = 3
+    static let schema = 3
 
     /// The activity table is derived entirely from `raw_files`, so a new schema
     /// rebuilds it from them.
-    private func migrate() throws {
+    func migrate() throws {
         try transaction {
             let version = try run("PRAGMA user_version").first
             if case .int(let v)? = version?.first, v == Self.schema { return }
             try run("DROP TABLE IF EXISTS activity")
             try createActivityTable()
-            let rows = try run("SELECT serial, data FROM raw_files ORDER BY downloaded, rowid")
-            for row in rows {
-                guard case .text(let serial) = row[0], case .blob(let data) = row[1],
-                      let file = try? ActivityFile(data: data) else { continue }
-                try insert(file.minutes, serial: serial)
-            }
+            try replayRawFiles()
             try run("PRAGMA user_version = \(Self.schema)")
         }
+    }
+
+    /// Rebuilds minutes from the stored files, oldest download first.
+    func replayRawFiles() throws {
+        let rows = try run("""
+            SELECT f.serial, f.data, o.seconds FROM raw_files f
+            LEFT JOIN file_offsets o ON o.serial = f.serial AND o.sha256 = f.sha256
+            ORDER BY f.downloaded, f.rowid
+            """)
+        for row in rows {
+            guard case .text(let serial) = row[0], case .blob(let data) = row[1],
+                  let file = try? ActivityFile(data: data) else { continue }
+            var offset = 0.0
+            if case .real(let seconds) = row[2] { offset = seconds }
+            try insert(file.repaired(by: offset).minutes, serial: serial)
+        }
+    }
+
+    /// The clock error found after a reset, held until everything recorded under it
+    /// has been downloaded: setting the clock erases the evidence.
+    public func pendingClockDrift(serial: String) throws -> TimeInterval? {
+        try preference("clockDrift:\(serial)").flatMap(Double.init)
+    }
+
+    public func setPendingClockDrift(_ drift: TimeInterval?, serial: String) throws {
+        if let drift {
+            try setPreference("clockDrift:\(serial)", String(drift))
+        } else {
+            try removePreference("clockDrift:\(serial)")
+        }
+    }
+
+    /// Stores a file from a tracker and the minutes in it.
+    @discardableResult
+    func ingest(_ data: Data, file: ActivityFile?, serial: String) throws -> ActivityFile? {
+        var repaired = file
+        if let file, let drift = try pendingClockDrift(serial: serial),
+           let offset = ClockRepair.offset(fileStart: file.start, drift: drift) {
+            log("A file dated \(file.start) was written after a clock reset; moving it")
+            try setClockOffset(offset, for: data, serial: serial)
+            repaired = file.repaired(by: offset)
+        }
+        if let repaired { try merge(repaired.minutes, serial: serial) }
+        try saveRawFile(data, serial: serial) // last, as it marks the file as stored
+        return repaired
+    }
+
+    /// Records that a file was written while the tracker's clock was wrong by a
+    /// known amount, as after a battery change.
+    public func setClockOffset(_ seconds: TimeInterval, for data: Data, serial: String) throws {
+        try run("INSERT OR REPLACE INTO file_offsets VALUES (?,?,?)",
+                [.text(serial), .text(Self.digest(data)), .real(seconds)])
     }
 
     /// `start` is the record's own time in milliseconds. When a file is closed part
     /// way through a minute, both files hold a record for that minute, with different
     /// starts; totals add them together.
-    private func createActivityTable() throws {
+    func createActivityTable() throws {
         try run("""
             CREATE TABLE activity (
                 serial TEXT NOT NULL, start INTEGER NOT NULL, minute INTEGER NOT NULL,
@@ -94,7 +173,7 @@ public final class ShineDatabase: @unchecked Sendable {
         try run("CREATE INDEX activity_minute ON activity (serial, minute)")
     }
 
-    private func insert(_ minutes: [ActivityMinute], serial: String) throws {
+    func insert(_ minutes: [ActivityMinute], serial: String) throws {
         for m in minutes {
             let seconds = m.start.timeIntervalSince1970
             try run("INSERT OR REPLACE INTO activity VALUES (?,?,?,?,?,?,?)", [
@@ -105,7 +184,7 @@ public final class ShineDatabase: @unchecked Sendable {
         }
     }
 
-    private func transaction(_ body: () throws -> Void) throws {
+    func transaction(_ body: () throws -> Void) throws {
         lock.lock()
         defer { lock.unlock() }
         try run("BEGIN IMMEDIATE")
@@ -174,146 +253,6 @@ public final class ShineDatabase: @unchecked Sendable {
         try run("DELETE FROM devices WHERE serial = ?", [.text(serial)])
     }
 
-    // MARK: - Watch settings
-
-    public func settings(serial: String) throws -> WatchSettings {
-        var settings = WatchSettings()
-        guard let row = try run(
-            "SELECT goal, tap_display, triple_tap, pending FROM watch_settings WHERE serial = ?",
-            [.text(serial)]).first else { return settings }
-        func int(_ i: Int) -> Int? { if case .int(let v) = row[i] { return Int(v) }; return nil }
-        settings.goal = int(0)
-        settings.tapDisplay = int(1).flatMap(TapDisplay.init(rawValue:))
-        settings.tripleTap = int(2).map { $0 != 0 }
-        settings.pending = int(3) == 1
-        return settings
-    }
-
-    /// Records a choice made here, to be written at the next sync.
-    public func choose(_ settings: WatchSettings, serial: String) throws {
-        try store(settings, pending: true, serial: serial)
-    }
-
-    /// Records what the tracker holds after a sync that started from `wanted`. A
-    /// choice changed in the meantime is left pending.
-    public func confirm(_ wanted: WatchSettings, held: WatchSettings, serial: String) throws {
-        lock.lock()
-        defer { lock.unlock() }
-        guard try settings(serial: serial) == wanted else { return }
-        try store(held, pending: false, serial: serial)
-    }
-
-    private func store(_ s: WatchSettings, pending: Bool, serial: String) throws {
-        func int(_ v: Int?) -> Value { v.map { .int(Int64($0)) } ?? .null }
-        try run("INSERT OR REPLACE INTO watch_settings VALUES (?,?,?,?,?)", [
-            .text(serial), int(s.goal), int(s.tapDisplay?.rawValue),
-            int(s.tripleTap.map { $0 ? 1 : 0 }), .int(pending ? 1 : 0),
-        ])
-    }
-
-    // MARK: - Preferences
-
-    private func preference(_ key: String) throws -> String? {
-        if case .text(let value)? = try run(
-            "SELECT value FROM preferences WHERE key = ?", [.text(key)]).first?.first {
-            return value
-        }
-        return nil
-    }
-
-    private func setPreference(_ key: String, _ value: String) throws {
-        try run("INSERT OR REPLACE INTO preferences VALUES (?,?)", [.text(key), .text(value)])
-    }
-
-    /// Stored as "sex,birthYear,heightCm,weightKg".
-    public func profile() throws -> Profile? {
-        guard let parts = try preference("profile")?.split(separator: ",").map(String.init),
-              parts.count == 4, let sex = Sex(rawValue: parts[0]), let year = Int(parts[1]),
-              let height = Double(parts[2]), let weight = Double(parts[3]) else { return nil }
-        return Profile(sex: sex, birthYear: year, heightCm: height, weightKg: weight)
-    }
-
-    public func save(_ p: Profile) throws {
-        try setPreference("profile", "\(p.sex.rawValue),\(p.birthYear),\(p.heightCm),\(p.weightKg)")
-    }
-
-    /// Units start from the Mac's region (imperial and miles in the US) until chosen.
-    public func bodyUnits(region: Locale = .current) throws -> BodyUnits {
-        try preference("bodyUnits").flatMap(BodyUnits.init(rawValue:))
-            ?? (region.measurementSystem == .us ? .imperial : .metric)
-    }
-
-    public func setBodyUnits(_ units: BodyUnits) throws {
-        try setPreference("bodyUnits", units.rawValue)
-    }
-
-    public func distanceUnit(region: Locale = .current) throws -> DistanceUnit {
-        try preference("distanceUnit").flatMap(DistanceUnit.init(rawValue:))
-            ?? (region.measurementSystem == .us ? .miles : .kilometres)
-    }
-
-    public func setDistanceUnit(_ unit: DistanceUnit) throws {
-        try setPreference("distanceUnit", unit.rawValue)
-    }
-
-    /// Whether automatic syncs pause overnight. On unless turned off.
-    public func quietOvernight() throws -> Bool { try preference("quietOvernight") != "0" }
-
-    public func setQuietOvernight(_ on: Bool) throws {
-        try setPreference("quietOvernight", on ? "1" : "0")
-    }
-
-    /// What a triple tap tags an activity as.
-    public func tapMeans() throws -> ActivityKind {
-        try preference("tapMeans").flatMap(ActivityKind.init(rawValue:)) ?? .run
-    }
-
-    public func setTapMeans(_ kind: ActivityKind) throws {
-        try setPreference("tapMeans", kind.rawValue)
-    }
-
-    /// The identifier macOS gives a tracker; specific to this Mac.
-    public func peripheralID(serial: String) throws -> UUID? {
-        try preference("peripheral:\(serial)").flatMap(UUID.init(uuidString:))
-    }
-
-    public func setPeripheralID(_ id: UUID, serial: String) throws {
-        try setPreference("peripheral:\(serial)", id.uuidString)
-    }
-
-    /// A daily goal in steps, kept on the Mac: the tracker itself only knows points.
-    /// Nil means progress is measured against the tracker's points goal.
-    public func stepGoal(serial: String) throws -> Int? {
-        try preference("stepGoal:\(serial)").flatMap(Int.init)
-    }
-
-    public func setStepGoal(_ goal: Int?, serial: String) throws {
-        if let goal {
-            try setPreference("stepGoal:\(serial)", String(goal))
-        } else {
-            try run("DELETE FROM preferences WHERE key = ?", [.text("stepGoal:\(serial)")])
-        }
-    }
-
-    /// One entry per minute of `interval` that has data, split minutes combined.
-    public func minutes(serial: String, in interval: DateInterval) throws -> [Minute] {
-        try run("""
-            SELECT minute, SUM(steps), SUM(points), MAX(variance), MAX(triple_tap)
-            FROM activity WHERE serial = ? AND minute >= ? AND minute < ?
-            GROUP BY minute ORDER BY minute
-            """, [
-            .text(serial), .int(Int64(interval.start.timeIntervalSince1970) / 60),
-            .int(Int64(interval.end.timeIntervalSince1970) / 60),
-        ]).compactMap { row in
-            guard case .int(let minute) = row[0], case .int(let steps) = row[1],
-                  case .int(let points) = row[2], case .int(let variance) = row[3],
-                  case .int(let tap) = row[4] else { return nil }
-            return Minute(
-                start: Date(timeIntervalSince1970: Double(minute * 60)), steps: Int(steps),
-                points: Int(points), variance: Int(variance), tripleTap: tap != 0)
-        }
-    }
-
     // MARK: - Activity
 
     public func saveRawFile(_ data: Data, serial: String) throws {
@@ -330,7 +269,7 @@ public final class ShineDatabase: @unchecked Sendable {
 
     /// Not CRC-32: each file ends in its own CRC, so the CRC of any whole valid
     /// file is the same constant.
-    private static func digest(_ data: Data) -> String {
+    static func digest(_ data: Data) -> String {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
@@ -342,7 +281,8 @@ public final class ShineDatabase: @unchecked Sendable {
     public func history(serial: String) throws -> HistorySummary? {
         let row = try run("""
             SELECT MIN(minute), MAX(minute),
-                COUNT(DISTINCT date(minute * 60, 'unixepoch', 'localtime')), SUM(steps)
+                COUNT(DISTINCT date(minute * 60, 'unixepoch', 'localtime')),
+                SUM(CASE WHEN minute IN (SELECT minute FROM asleep WHERE serial = activity.serial) THEN 0 ELSE steps END)
             FROM activity WHERE serial = ?
             """, [.text(serial)]).first
         guard let row, case .int(let first) = row[0], case .int(let last) = row[1],
@@ -352,6 +292,16 @@ public final class ShineDatabase: @unchecked Sendable {
             last: Date(timeIntervalSince1970: Double(last * 60)),
             days: Int(days), steps: Int(steps))
     }
+
+    /// Totals by quarter hour, which every time zone's days and hours are made of.
+    /// Converting to local time is slow, so it is done once per quarter, not minute.
+    /// Binds the serial, then the first minute and the one past the last.
+    static let byQuarterHour = """
+        SELECT minute / 15 AS quarter, SUM(steps) AS s, SUM(points) AS p
+        FROM activity WHERE serial = ? AND minute >= ? AND minute < ?
+            AND minute NOT IN (SELECT minute FROM asleep WHERE serial = activity.serial)
+        GROUP BY quarter
+        """
 
     /// Steps in each hour, day or month of `interval` that has data, in local time.
     public func steps(
@@ -364,9 +314,8 @@ public final class ShineDatabase: @unchecked Sendable {
         default: pattern = "%Y-%m-%d 00"
         }
         let rows = try run("""
-            SELECT strftime(?, minute * 60, 'unixepoch', 'localtime') AS slot, SUM(steps)
-            FROM activity WHERE serial = ? AND minute >= ? AND minute < ?
-            GROUP BY slot ORDER BY slot
+            SELECT strftime(?, quarter * 900, 'unixepoch', 'localtime') AS slot, SUM(s)
+            FROM (\(Self.byQuarterHour)) GROUP BY slot ORDER BY slot
             """, [
             .text(pattern), .text(serial),
             .int(Int64(interval.start.timeIntervalSince1970) / 60),
@@ -391,7 +340,7 @@ public final class ShineDatabase: @unchecked Sendable {
         try edge("SELECT MIN(minute) FROM activity WHERE serial = ? AND minute >= ?", serial, date)
     }
 
-    private func edge(_ sql: String, _ serial: String, _ date: Date) throws -> Date? {
+    func edge(_ sql: String, _ serial: String, _ date: Date) throws -> Date? {
         let rows = try run(sql, [.text(serial), .int(Int64(date.timeIntervalSince1970) / 60)])
         guard case .int(let minute)? = rows.first?.first else { return nil }
         return Date(timeIntervalSince1970: Double(minute * 60))
@@ -418,90 +367,14 @@ public final class ShineDatabase: @unchecked Sendable {
         try run("VACUUM INTO ?", [.text(url.path)])
     }
 
-    // MARK: - Backup support
-
-    /// Empties the activity table, which an import rebuilds from the raw files.
-    func dropDerivedData() throws {
-        try run("DELETE FROM activity")
-        try run("VACUUM")
-    }
-
-    func forgetPeripheralIDs() throws {
-        try run("DELETE FROM preferences WHERE key LIKE 'peripheral:%'")
-    }
-
-    /// Checked without writing, so an unrelated file is never altered or accepted.
-    static func looksLikeBackup(_ url: URL) -> Bool {
-        var handle: OpaquePointer?
-        defer { sqlite3_close(handle) }
-        guard sqlite3_open_v2(url.path, &handle, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else {
-            return false
-        }
-        var statement: OpaquePointer?
-        defer { sqlite3_finalize(statement) }
-        let sql = "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' "
-            + "AND name IN ('devices', 'raw_files')"
-        return sqlite3_prepare_v2(handle, sql, -1, &statement, nil) == SQLITE_OK
-            && sqlite3_step(statement) == SQLITE_ROW && sqlite3_column_int(statement, 0) == 2
-    }
-
-    func merge(from other: ShineDatabase) throws -> ImportSummary {
-        let theirDevices = try other.devices()
-        let theirFiles = try other.run(
-            "SELECT serial, downloaded, data FROM raw_files ORDER BY downloaded, rowid")
-        let theirProfile = try other.profile()
-        let theirTapMeans = try other.preference("tapMeans")
-        var newDevices = 0, newFiles = 0
-        try transaction {
-            let known = Set(try devices().map(\.serial))
-            for device in theirDevices where !known.contains(device.serial) {
-                try save(device)
-                var settings = try other.settings(serial: device.serial)
-                settings.pending = false // an old choice must not be written to a tracker
-                if settings != WatchSettings() {
-                    try store(settings, pending: false, serial: device.serial)
-                }
-                if let goal = try other.stepGoal(serial: device.serial),
-                   try stepGoal(serial: device.serial) == nil {
-                    try setStepGoal(goal, serial: device.serial)
-                }
-                newDevices += 1
-            }
-            for row in theirFiles {
-                guard case .text(let serial) = row[0], case .real(let downloaded) = row[1],
-                      case .blob(let data) = row[2],
-                      try !hasRawFile(data, serial: serial) else { continue }
-                try run("INSERT INTO raw_files VALUES (?,?,?,?)", [
-                    .text(serial), .text(Self.digest(data)), .real(downloaded), .blob(data),
-                ])
-                newFiles += 1
-            }
-            // Activity is derived from raw files; replay them all in download order,
-            // so an older imported file never overrides a newer one.
-            if newFiles > 0 {
-                for row in try run(
-                    "SELECT serial, data FROM raw_files ORDER BY downloaded, rowid") {
-                    guard case .text(let serial) = row[0], case .blob(let data) = row[1],
-                          let file = try? ActivityFile(data: data) else { continue }
-                    try insert(file.minutes, serial: serial)
-                }
-            }
-            if try profile() == nil, let theirProfile { try save(theirProfile) }
-            if try preference("tapMeans") == nil, let theirTapMeans {
-                try setPreference("tapMeans", theirTapMeans)
-            }
-        }
-        return ImportSummary(newDevices: newDevices, newFiles: newFiles)
-    }
-
     // MARK: - SQLite
 
-    private func lastError() -> DatabaseError {
+    func lastError() -> DatabaseError {
         DatabaseError(description: "SQLite: " + String(cString: sqlite3_errmsg(handle)))
     }
 
     @discardableResult
-    private func run(_ sql: String, _ bindings: [Value] = []) throws -> [[Value]] {
+    func run(_ sql: String, _ bindings: [Value] = []) throws -> [[Value]] {
         lock.lock()
         defer { lock.unlock() }
         var statement: OpaquePointer?

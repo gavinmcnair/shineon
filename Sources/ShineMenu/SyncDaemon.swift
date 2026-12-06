@@ -8,7 +8,7 @@ import ShineKit
 final class SyncDaemon: ObservableObject {
     @Published private(set) var activity = "Starting"
     @Published private(set) var lastError: String?
-    @Published private(set) var devices: [DeviceRecord] = []
+    @Published var devices: [DeviceRecord] = []
     /// Unregistered Shines seen while adding a device.
     @Published private(set) var candidates: [Sighting] = []
     @Published private(set) var adding = false
@@ -16,7 +16,9 @@ final class SyncDaemon: ObservableObject {
     /// A clicked sync that hasn't happened yet.
     @Published private(set) var syncRequested = false
     /// The outcome of the last export or import.
-    @Published private(set) var dataNotice: String?
+    @Published var dataNotice: String?
+    /// Set when macOS has refused notifications.
+    @Published var alertsRefused = false
     /// Not able to sync at all: no database, or no Bluetooth.
     var stalled: Bool { database == nil || activity == "Waiting for Bluetooth" }
     @Published private(set) var timeZone = TimeZone.current
@@ -24,24 +26,30 @@ final class SyncDaemon: ObservableObject {
     /// Turns the menu bar icon while a sync is under way.
     let spinner = IconSpinner()
     /// Created on first use, so that previews never touch Bluetooth.
-    private lazy var manager = ShineBLEManager()
-    private var database: ShineDatabase?
+    lazy var manager = ShineBLEManager()
+    var database: ShineDatabase?
     private let restInterval: TimeInterval = 15 * 60
     private let retryInterval: TimeInterval = 30
     /// Connection attempts that have failed in a row, per tracker.
-    private var misses: [String: Int] = [:]
-    private var turn = 0
+    var misses: [String: Int] = [:]
+    var turn = 0
+    /// Moves whenever stored data changes.
+    @Published private(set) var revision = 0
+    /// Analysis is redone only when something behind it changes.
+    var reportCache: [String: DayReport] = [:]
+    var progressCache: [String: [DayProgress]] = [:]
+    var summaryCache: [String: HistorySummary] = [:]
     /// Each tracker gets one sync after launch, whatever the hour.
-    private var owedSync: Set<String> = []
+    var owedSync: Set<String> = []
     /// Scans restart this often, so devices whose rest has ended are picked up again.
     private let scanWindow: TimeInterval = 20
-    private var notBefore: [String: Date] = [:]
+    var notBefore: [String: Date] = [:]
     /// Counts requests to sync early, so one made during a sync isn't lost.
-    private var requests = 0
+    var requests = 0
     /// Trackers whose next sync was asked for by a click, so should light up. A
     /// request lapses if the tracker doesn't turn up soon.
-    private var animateUntil: [String: Date] = [:]
-    private var observers: [NSObjectProtocol] = []
+    var animateUntil: [String: Date] = [:]
+    var observers: [NSObjectProtocol] = []
 
     init(live: Bool = true) {
         try? Log.shared.open(ShineDatabase.dataDirectory.appendingPathComponent("logs/menu.log"))
@@ -67,7 +75,22 @@ final class SyncDaemon: ObservableObject {
             return
         }
         owedSync = Set(devices.map(\.serial))
+        rebuildSleepMask()
+        refreshFace()
+        // Midnight resets the goal even if nothing else happens.
+        Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in self?.newMinute() }
+        }
         Task { await run() }
+    }
+
+    /// Once at the start, for every night so far; later syncs only redo the last few.
+    func rebuildSleepMask() {
+        guard let database else { return }
+        Task { @MainActor [weak self] in
+            await Task.detached { try? database.refreshAsleep() }.value
+            self?.forgetAnalysis()
+        }
     }
 
     // MARK: - Registration
@@ -113,7 +136,7 @@ final class SyncDaemon: ObservableObject {
     }
 
     /// Ends every tracker's rest.
-    private func resync() {
+    func resync() {
         requests += 1
         notBefore = [:]
         manager.cancelScan()
@@ -121,27 +144,39 @@ final class SyncDaemon: ObservableObject {
 
     // MARK: - Sync loop
 
-    private func clockChanged() {
+    func clockChanged() {
+        forgetAnalysis()
         NSTimeZone.resetSystemTimeZone()
         timeZone = .current
         log("Clock or timezone changed: \(timeZone.identifier)")
         resync()
     }
 
-    private func run() async {
+    /// Publishing an unchanged value would still redraw the panel.
+    func show(_ state: String) {
+        if activity != state { activity = state }
+    }
+
+    func run() async {
         while true {
             do {
-                activity = "Waiting for Bluetooth"
+                // Said only if it takes a moment, so an idle app doesn't redraw twice a second.
+                let waiting = Task { [weak self] in
+                    try await Task.sleep(nanoseconds: 500_000_000)
+                    self?.show("Waiting for Bluetooth")
+                }
+                defer { waiting.cancel() }
                 try await manager.waitUntilPoweredOn()
+                waiting.cancel()
 
                 let now = Date()
-                let quiet = quietOvernight && QuietHours.contains(now)
+                let quiet = quietOvernight && quietHours.contains(now)
                 let due = devices.map(\.serial).filter { serial in
                     guard (notBefore[serial] ?? .distantPast) <= now else { return false }
                     // Overnight, only what was asked for.
                     return !quiet || owedSync.contains(serial)
                         || (animateUntil[serial] ?? .distantPast) > now
-                        || settings(serial).pending
+                        || (settings(serial).pending && DeviceSupport.isTested(serial: serial))
                 }
                 if adding {
                     activity = "Looking for new Shines"
@@ -150,9 +185,9 @@ final class SyncDaemon: ObservableObject {
                 }
                 guard !due.isEmpty else {
                     // With nothing to look for, the radio stays idle.
-                    activity = devices.isEmpty ? "No devices registered"
-                        : quiet ? "Paused overnight until \(QuietHours.until):00"
-                        : "Resting to save battery"
+                    show(devices.isEmpty ? "No devices registered"
+                        : quiet ? "Paused overnight until \(quietHours.until):00"
+                        : "Resting to save battery")
                     try await Task.sleep(nanoseconds: 1_000_000_000)
                     continue
                 }
@@ -186,7 +221,7 @@ final class SyncDaemon: ObservableObject {
         }
     }
 
-    private func lookForNew() async throws {
+    func lookForNew() async throws {
         let registered = Set(devices.map(\.serial))
         _ = try await manager.scanForShine(timeout: scanWindow) { [weak self] sighting in
             if let serial = sighting.serial, !registered.contains(serial) {
@@ -196,13 +231,13 @@ final class SyncDaemon: ObservableObject {
         }
     }
 
-    private func found(_ sighting: Sighting) {
+    func found(_ sighting: Sighting) {
         guard adding else { return }
         candidates.removeAll { $0.serial == sighting.serial }
         candidates.append(sighting)
     }
 
-    private func sync(_ peripheral: CBPeripheral, serial: String) async {
+    func sync(_ peripheral: CBPeripheral, serial: String) async {
         guard var record = devices.first(where: { $0.serial == serial }), let database
         else { return }
         let generation = requests
@@ -230,11 +265,25 @@ final class SyncDaemon: ObservableObject {
             // The user may have renamed or forgotten it while we were connected.
             if let index = devices.firstIndex(where: { $0.serial == serial }) {
                 record.nickname = devices[index].nickname
+                store { try $0.seedGoalHistory(serial: serial) }
                 devices[index] = record
                 persist(record)
+                store { try $0.noteGoal(serial: serial) }
+                store { database in
+                    try Alerts.due(database: database, record: record).forEach(Notifier.post)
+                }
             }
             store { try $0.setPeripheralID(peripheral.identifier, serial: serial) }
             owedSync.remove(serial)
+            Task.detached(priority: .utility) {
+                do {
+                    if let copy = try AutoBackup.run(database) {
+                        log("Saved \(copy.lastPathComponent)")
+                    }
+                } catch {
+                    log("Daily backup failed: \(error)")
+                }
+            }
             lastError = nil
             if animate || generation == requests {
                 animateUntil[serial] = nil
@@ -243,7 +292,8 @@ final class SyncDaemon: ObservableObject {
             if generation == requests {
                 // A setting changed during this sync is still waiting, so don't rest long.
                 notBefore[serial] = Date().addingTimeInterval(
-                    settings(serial).pending ? retryInterval : restInterval)
+                    settings(serial).pending && DeviceSupport.isTested(serial: serial)
+                        ? retryInterval : restInterval)
             } else {
                 notBefore[serial] = nil // asked for again while this one ran
             }
@@ -256,14 +306,23 @@ final class SyncDaemon: ObservableObject {
                 lastError = "Can't reach \(name(serial)) yet. Bring it closer to this Mac."
             }
         } catch {
+            forgetAnalysis()
             log("Sync of \(serial) failed: \(error)")
             lastError = "\(name(serial)): \(error)"
             notBefore[serial] = Date().addingTimeInterval(5)
         }
     }
 
+    /// Reads all of history, so it is kept until something changes.
     func summary(_ serial: String) -> HistorySummary? {
-        (try? database?.history(serial: serial)) ?? nil
+        if let known = summaryCache[serial] { return known }
+        let summary = (try? database?.history(serial: serial)) ?? nil
+        summaryCache[serial] = summary
+        return summary
+    }
+
+    func hasData(_ serial: String) -> Bool {
+        ((try? database?.dataTime(serial: serial, before: .distantFuture)) ?? nil) != nil
     }
 
     func steps(_ serial: String, _ period: Period, containing date: Date) -> [StepsBucket] {
@@ -287,13 +346,64 @@ final class SyncDaemon: ObservableObject {
 
     func report(_ serial: String, day: Date) -> DayReport {
         guard let database else { return DayReport() }
-        return (try? DayReport.make(database: database, serial: serial, day: day)) ?? DayReport()
+        let calendar = Calendar.current
+        // Today's calories grow with the clock, so today's is only good for a minute.
+        var key = "\(serial) \(calendar.startOfDay(for: day).timeIntervalSince1970)"
+        if calendar.isDateInToday(day) { key += " \(Int(Date().timeIntervalSince1970 / 60))" }
+        if let known = reportCache[key] { return known }
+        let report = (try? DayReport.make(database: database, serial: serial, day: day))
+            ?? DayReport()
+        reportCache[key] = report
+        return report
     }
 
-    var profile: Profile? { (try? database?.profile()) ?? nil }
+    func forgetAnalysis() {
+        reportCache = [:]
+        progressCache = [:]
+        summaryCache = [:]
+        revision += 1
+        // Once the change that caused this has been made.
+        Task { @MainActor [weak self] in self?.refreshFace() }
+    }
+
+    var faceDay = Date()
+
+    func newMinute() {
+        if !Calendar.current.isDateInToday(faceDay) { forgetAnalysis() }
+    }
+
+    /// Redraws the menu bar item for the first Shine's progress today.
+    func refreshFace() {
+        faceDay = Date()
+        let style = (try? database?.menuBarStyle()) ?? .icon
+        guard style != .icon, let serial = devices.first?.serial,
+              let today = Calendar.current.dateInterval(of: .day, for: Date()) else {
+            spinner.face = ShineIcon.menuBar
+            spinner.caption = nil
+            return
+        }
+        let totals = progress(serial, in: today).first
+        spinner.face = ShineIcon.progress(totals?.progress ?? 0)
+        spinner.caption = style == .steps ? (totals?.steps ?? 0).formatted() : nil
+    }
+
+    var menuBarStyle: MenuBarStyle { (try? database?.menuBarStyle()) ?? .icon }
+
+    func setMenuBarStyle(_ style: MenuBarStyle) { write { try $0.setMenuBarStyle(style) } }
+
+    func usualSteps(_ serial: String) -> Int? {
+        read { try Patterns.usualSteps(database: $0, serial: serial, by: Date()) } ?? nil
+    }
+
+    /// The measurements, with the weight as it is now.
+    var profile: Profile? {
+        guard var profile = (try? database?.profile()) ?? nil else { return nil }
+        if let latest = latestWeighIn { profile.weightKg = latest.kg }
+        return profile
+    }
 
     func save(_ profile: Profile) {
-        store { try $0.save(profile) }
+        store { try $0.update(profile) }
         objectWillChange.send()
     }
 
@@ -304,109 +414,22 @@ final class SyncDaemon: ObservableObject {
         objectWillChange.send()
     }
 
-    // MARK: - Export and import
-
-    func exportBackup(to url: URL) {
-        transfer { database in
-            try database.export(to: url)
-            return "Backup saved as \(url.lastPathComponent)"
-        }
-    }
-
-    func exportCSV(to folder: URL) {
-        let registered = devices
-        transfer { database in
-            for device in registered {
-                try database.csv(serial: device.serial).write(
-                    to: folder.appendingPathComponent("\(device.serial).csv"),
-                    atomically: true, encoding: .utf8)
-            }
-            return "Saved \(registered.count) CSV file(s) in \(folder.lastPathComponent)"
-        }
-    }
-
-    func importBackup(from url: URL) {
-        transfer { database in
-            let summary = try database.importBackup(from: url)
-            return "Imported \(summary.newFiles) new file(s) and "
-                + "\(summary.newDevices) new Shine(s)"
-        }
-        devices = (try? database?.devices()) ?? devices
-        manager.cancelScan()
-    }
-
-    private func transfer(_ work: (ShineDatabase) throws -> String) {
-        guard let database else { return }
-        do {
-            dataNotice = try work(database)
-        } catch {
-            log("Export or import failed: \(error)")
-            dataNotice = "Failed: \(error)"
-        }
-    }
-
-    func stepGoal(_ serial: String) -> Int? {
-        (try? database?.stepGoal(serial: serial)) ?? nil
-    }
-
-    func setStepGoal(_ goal: Int?, serial: String) {
-        store { try $0.setStepGoal(goal, serial: serial) }
-        objectWillChange.send()
-    }
-
-    func stepsToday(_ serial: String) -> Int {
-        steps(serial, .day, containing: Date()).reduce(0) { $0 + $1.steps }
-    }
-
-    var bodyUnits: BodyUnits { (try? database?.bodyUnits()) ?? .metric }
-
-    func setBodyUnits(_ units: BodyUnits) {
-        store { try $0.setBodyUnits(units) }
-        objectWillChange.send()
-    }
-
-    var distanceUnit: DistanceUnit { (try? database?.distanceUnit()) ?? .kilometres }
-
-    func setDistanceUnit(_ unit: DistanceUnit) {
-        store { try $0.setDistanceUnit(unit) }
-        objectWillChange.send()
-    }
-
-    var quietOvernight: Bool { (try? database?.quietOvernight()) ?? true }
-
-    func setQuietOvernight(_ on: Bool) {
-        store { try $0.setQuietOvernight(on) }
-        objectWillChange.send()
-    }
-
-    func pointsToday(_ serial: String) -> Int {
-        guard let day = Calendar.current.dateInterval(of: .day, for: Date()) else { return 0 }
-        let minutes = (try? database?.minutes(serial: serial, in: day)) ?? []
-        return minutes.reduce(0) { $0 + $1.points }
-    }
-
-    /// A date in the nearest earlier (or later) period that has data.
-    func neighbour(_ serial: String, _ period: Period, of date: Date, earlier: Bool) -> Date? {
-        let interval = period.interval(containing: date)
-        if earlier {
-            return (try? database?.dataTime(serial: serial, before: interval.start)) ?? nil
-        }
-        return (try? database?.dataTime(serial: serial, from: interval.end)) ?? nil
-    }
-
     /// The current name, which may have changed since a sync began.
-    private func name(_ serial: String) -> String {
+    func name(_ serial: String) -> String {
         devices.first { $0.serial == serial }?.nickname ?? serial
     }
 
-    private func persist(_ record: DeviceRecord) {
+    func persist(_ record: DeviceRecord) {
         store { try $0.save(record) }
     }
 
-    private func store(_ change: (ShineDatabase) throws -> Void) {
+    func store(_ change: (ShineDatabase) throws -> Void) {
         guard let database else { return }
+        forgetAnalysis()
         do {
             try change(database)
+            // Movement in bed is not walking, in whatever way the nights just changed.
+            try? database.refreshAsleep(since: Date().addingTimeInterval(-8 * 86400))
         } catch {
             log("Database write failed: \(error)")
             lastError = "Cannot save: \(error)"

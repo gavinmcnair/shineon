@@ -18,7 +18,9 @@ public extension ShineBLEManager {
     ) async throws {
         try await readDeviceInfo(of: peripheral, into: &record)
         let session = try await ShineSession.open(self, peripheral)
-        if animate {
+        // On a model we haven't tried, set the clock and copy data, and nothing more.
+        let tested = DeviceSupport.isTested(serial: record.serial)
+        if animate, tested {
             do {
                 try await session.playAnimation()
             } catch {
@@ -26,6 +28,11 @@ public extension ShineBLEManager {
             }
         }
         let zone = TimeZone.current
+        // Note a reset clock before setting it, in case the link drops afterwards.
+        let before = try await session.time().date.timeIntervalSinceNow
+        if ClockRepair.isReset(drift: before) {
+            try database.setPendingClockDrift(before, serial: record.serial)
+        }
         try await session.setClock(timeZone: zone)
         record.clockSet = Date()
         record.clockZone = zone.identifier
@@ -41,12 +48,19 @@ public extension ShineBLEManager {
             }
         }
         let serial = record.serial
-        _ = await attempt("watch settings") {
-            let wanted = try database.settings(serial: serial)
-            let held = try await session.apply(wanted)
-            try database.confirm(wanted, held: held, serial: serial)
+        if tested {
+            _ = await attempt("watch settings") {
+                let wanted = try database.settings(serial: serial)
+                let held = try await session.apply(wanted)
+                try database.confirm(wanted, held: held, serial: serial)
+            }
         }
         record.battery = await attempt("battery") { try await session.battery() }
+        if let percent = record.battery {
+            _ = await attempt("battery history") {
+                try database.noteBattery(percent, serial: serial)
+            }
+        }
         record.goalPoints = await attempt("goal") { try await session.goalPoints() }
         record.currentPoints = await attempt("points") { try await session.currentPoints() }
         record.filesOnDevice = await attempt("file list") { try await session.fileCount() }
@@ -55,7 +69,12 @@ public extension ShineBLEManager {
                 try await downloadNewFiles(session, count: count, serial: serial, database: database)
             }
             if case let newest?? = through { record.dataThrough = newest }
-            if through != nil, count >= FileBatch.eraseAt {
+            if through != nil {
+                _ = await attempt("clock repair") {
+                    try database.setPendingClockDrift(nil, serial: serial)
+                }
+            }
+            if tested, through != nil, count >= FileBatch.eraseAt {
                 let left: Int? = await attempt("freeing memory") {
                     try await trim(
                         session, count: count, keeping: FileBatch.keep,
@@ -64,7 +83,8 @@ public extension ShineBLEManager {
                 record.filesOnDevice = left ?? record.filesOnDevice
             }
         }
-        record.problem = problems.isEmpty ? nil : "Could not read: " + problems.joined(separator: ", ")
+        record.problem = problems.isEmpty ? (tested ? nil : DeviceSupport.untestedNote)
+            : "Could not read: " + problems.joined(separator: ", ")
         record.lastSeen = Date()
     }
 }
@@ -98,11 +118,9 @@ extension ShineBLEManager {
         var newest: Date?
         for item in fresh.reversed() { // oldest first, so later data wins
             // A database failure here must stop before the file counts as stored.
-            if let file = item.file {
-                try database.merge(file.minutes, serial: serial)
-                newest = file.minutes.last?.start ?? newest
-            }
-            try database.saveRawFile(item.data, serial: serial) // kept even if unreadable
+            // Unreadable files are kept too.
+            let stored = try database.ingest(item.data, file: item.file, serial: serial)
+            newest = stored?.minutes.last?.start ?? newest
         }
         if let unreadable { throw unreadable }
         return newest

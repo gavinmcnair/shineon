@@ -9,6 +9,9 @@ public extension ShineBLEManager {
     func drain(
         _ peripheral: CBPeripheral, serial: String, database: ShineDatabase, limit: Int
     ) async throws {
+        guard DeviceSupport.isTested(serial: serial) else {
+            throw DatabaseError(description: "erasing is only allowed on a tested model")
+        }
         let session = try await ShineSession.open(self, peripheral)
 
         let hardwareLog = try await session.hardwareLog()
@@ -19,11 +22,17 @@ public extension ShineBLEManager {
         try hardwareLog.write(to: logURL, options: .atomic)
         log("Saved hardware log, \(hardwareLog.count) bytes")
 
+        let drift = try await session.time().date.timeIntervalSinceNow
+        if ClockRepair.isReset(drift: drift) {
+            try database.setPendingClockDrift(drift, serial: serial)
+        }
+
         var count = try await session.fileCount()
         for index in 0..<count {
             let data = try await session.activityFile(index)
-            try database.merge(try ActivityFile(data: data).minutes, serial: serial)
-            try database.saveRawFile(data, serial: serial)
+            if try !database.hasRawFile(data, serial: serial) {
+                try database.ingest(data, file: try ActivityFile(data: data), serial: serial)
+            }
             guard try database.hasRawFile(data, serial: serial) else {
                 throw DatabaseError(description: "file \(index + 1) was not stored")
             }

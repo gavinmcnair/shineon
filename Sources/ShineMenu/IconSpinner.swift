@@ -5,6 +5,9 @@ import SwiftUI
 @MainActor
 final class IconSpinner: ObservableObject {
     @Published private(set) var frame: Int?
+    /// What to show when not spinning, and any text beside it.
+    @Published var face = ShineIcon.menuBar
+    @Published var caption: String?
     private var task: Task<Void, Never>?
     private var wanted = false
 
@@ -31,6 +34,7 @@ struct MenuBarIcon: View {
     @ObservedObject var spinner: IconSpinner
 
     var body: some View {
-        Image(nsImage: spinner.frame.map { ShineIcon.spinning[$0] } ?? ShineIcon.menuBar)
+        Image(nsImage: spinner.frame.map { ShineIcon.spinning[$0] } ?? spinner.face)
+        if let caption = spinner.caption { Text(caption) }
     }
 }

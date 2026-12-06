@@ -6,13 +6,14 @@ struct HomeView: View {
     let device: DeviceRecord
     @State var period = Period.day
     /// Nil while showing the present, so the panel follows the calendar past midnight.
-    @State private var pinned: Date?
+    @State var pinned: Date?
     private var anchor: Date { pinned ?? Date() }
     private var anchorBinding: Binding<Date> {
         Binding(get: { anchor },
                 set: { pinned = Calendar.current.isDateInToday($0) ? nil : $0 })
     }
     @State var editingGoal = false
+    var openSettings: () -> Void = {}
 
     var body: some View {
         let buckets = daemon.steps(device.serial, period, containing: anchor)
@@ -46,9 +47,34 @@ struct HomeView: View {
             StepsChart(daemon: daemon, serial: device.serial, buckets: buckets,
                        period: $period, anchor: anchorBinding)
 
-            if period == .day {
-                DayDetails(report: daemon.report(device.serial, day: anchor),
-                           distance: daemon.distanceUnit)
+            if period == .week {
+                WeekCard(daemon: daemon, serial: device.serial, anchor: anchorBinding) {
+                    period = .day
+                }
+            }
+
+            switch period {
+            case .day:
+                DayDetails(daemon: daemon, serial: device.serial, day: anchor,
+                           anchor: anchorBinding)
+                    .id(Calendar.current.startOfDay(for: anchor))
+            case .week, .month:
+                PeriodSummary(daemon: daemon, serial: device.serial, period: period, anchor: anchor)
+            case .year:
+                calendar
+                PeriodSummary(daemon: daemon, serial: device.serial, period: period, anchor: anchor)
+            case .forever:
+                calendar
+                RecordsCard(daemon: daemon, serial: device.serial)
+            }
+
+            if !daemon.hasData(device.serial) {
+                hint("No activity yet. Press Sync and tap your Shine.", "applewatch.radiowaves.left.and.right")
+            } else if daemon.profile == nil {
+                Button { openSettings() } label: {
+                    hint("Add your height and weight to see distance and calories", "ruler")
+                }
+                .buttonStyle(.plain)
             }
 
             if let problem = device.problem {
@@ -57,33 +83,62 @@ struct HomeView: View {
         }
     }
 
-    /// Raw points in today's downloaded minutes. Not the tracker's own counter,
-    /// which a sync around midnight can catch before it has reset.
-    private var pointsToday: Int { daemon.pointsToday(device.serial) }
+    /// The weeks leading up to the end of what's on show, or to today.
+    private var calendar: some View {
+        let end = period == .year
+            ? min(Date(), period.interval(containing: anchor).end - 1) : Date()
+        return CalendarCard(daemon: daemon, serial: device.serial, end: end) { day in
+            anchorBinding.wrappedValue = day
+            period = .day
+        }
+    }
+
+    private func hint(_ text: String, _ symbol: String) -> some View {
+        Label(text, systemImage: symbol)
+            .font(.caption).foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+            .card(tint: Theme.teal)
+            .contentShape(Rectangle())
+    }
+
+    /// The day the ring describes: the one on show, otherwise today.
+    private var ringDay: Date { period == .day ? anchor : Date() }
+
+    /// Totals from downloaded minutes. Not the tracker's own counter, which a sync
+    /// around midnight can catch before it has reset.
+    private var ringTotals: DayProgress? {
+        Calendar.current.dateInterval(of: .day, for: ringDay)
+            .flatMap { daemon.progress(device.serial, in: $0).first }
+    }
+
+    private var ringGoal: DailyGoal? { daemon.goal(device.serial, on: ringDay) }
 
     private var progress: Double? {
-        if let goal = daemon.stepGoal(device.serial) {
-            return Double(daemon.stepsToday(device.serial)) / Double(goal)
-        }
-        guard let goal = device.goalPoints, goal > 0 else { return nil }
-        return Double(pointsToday) / Double(goal)
+        ringGoal?.progress(steps: ringTotals?.steps ?? 0, points: ringTotals?.points ?? 0)
     }
 
     private var goalText: String {
-        if let goal = daemon.stepGoal(device.serial) {
-            return "\(daemon.stepsToday(device.serial).formatted()) of "
-                + "\(goal.formatted()) steps today"
+        guard let goal = ringGoal else { return "Set a goal" }
+        let when = Calendar.current.isDateInToday(ringDay) ? " today" : ""
+        switch goal.unit {
+        case .steps:
+            return "\((ringTotals?.steps ?? 0).formatted()) of "
+                + "\(goal.value.formatted()) steps\(when)"
+        case .points:
+            return "\(Points.shown(ringTotals?.points ?? 0).formatted()) of "
+                + "\(Points.shown(goal.value).formatted()) points\(when)"
         }
-        guard let goal = device.goalPoints else { return "Set a goal" }
-        return "\(Points.shown(pointsToday).formatted()) of "
-            + "\(Points.shown(goal).formatted()) points today"
     }
 
-    /// Follows the graph's selection; "today" only while today is what's shown.
+    /// Follows the graph's selection.
     private var stepsTitle: String {
+        let calendar = Calendar.current
         switch period {
         case .forever: return "Steps ∞"
-        case .day: return Calendar.current.isDateInToday(anchor) ? "Steps today" : "Steps day"
+        case .day:
+            if calendar.isDateInToday(anchor) { return "Steps today" }
+            if calendar.isDateInYesterday(anchor) { return "Steps yesterday" }
+            return "Steps " + anchor.formatted(.dateTime.weekday(.wide))
         default: return "Steps \(period.rawValue.lowercased())"
         }
     }

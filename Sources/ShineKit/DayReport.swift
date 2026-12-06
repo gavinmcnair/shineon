@@ -7,6 +7,8 @@ public struct DayReport: Equatable, Sendable {
     public var activities: [ActivitySession] = []
     /// Nights ending on this day.
     public var sleep: [SleepSession] = []
+    /// A likely night, offered when none was found.
+    public var suggestedSleep: DateInterval?
 
     public init() {}
 
@@ -18,18 +20,42 @@ public struct DayReport: Equatable, Sendable {
         guard let interval = calendar.dateInterval(of: .day, for: day) else { return report }
         let minutes = try database.minutes(serial: serial, in: interval)
 
-        report.activities = ActivityDetector.sessions(minutes, tapMeans: try database.tapMeans())
+        // Only corrections near this day matter, and each costs work to apply.
+        let near = DateInterval(start: interval.start - 86400, end: interval.end + 86400)
+        let corrections = try database.corrections(serial: serial)
+            .filter { $0.start < near.end && $0.end > near.start }
+        // A corrected session may run past midnight, so it needs the next day too.
+        let wide = corrections.contains { $0.subject == .activity }
+            ? try database.minutes(serial: serial, in: near) : minutes
+        report.activities = ActivityDetector.applying(
+            corrections,
+            to: ActivityDetector.sessions(minutes, tapMeans: try database.tapMeans()),
+            minutes: wide
+        ).filter { $0.start >= interval.start && $0.start < interval.end }
 
         let around = DateInterval(start: interval.start - 86400, end: interval.end)
-        report.sleep = SleepDetector.sessions(
-            filled(try database.minutes(serial: serial, in: around)), calendar: calendar
-        ).filter { interval.contains($0.end) }
+        let nights = filled(try database.minutes(serial: serial, in: around))
+        let known = SleepDetector.applying(
+            corrections, to: SleepDetector.sessions(nights, calendar: calendar), minutes: nights)
+        report.sleep = known.filter { $0.end > interval.start && $0.end <= interval.end }
+        if report.sleep.isEmpty,
+           let span = SleepSuggestion.night(nights, endingOn: day, calendar: calendar) {
+            // Not over sleep already recorded, nor once the user has had their say.
+            let taken = known.contains { $0.start < span.end && span.start < $0.end }
+                || corrections.contains {
+                    $0.subject == .sleep && ($0.overlaps(span.start, span.end)
+                        || ($0.end > interval.start && $0.end <= interval.end))
+                }
+            if !taken { report.suggestedSleep = span }
+        }
 
-        if !minutes.isEmpty, let profile = try database.profile() {
+        if !minutes.isEmpty, var profile = try database.profile() {
+            // Past days keep the weight they were lived at.
+            if let then = try database.weight(asOf: interval.end) { profile.weightKg = then }
             report.distanceKm = profile.distanceKm(stepsPerMinute: minutes.map(\.steps))
             // Tagging changes what a session's points are worth.
             let adjustment = report.activities.reduce(0) { total, session in
-                total + session.points - minutes
+                total + session.points - wide
                     .filter { $0.start >= session.start && $0.start < session.end }
                     .reduce(0) { $0 + $1.points }
             }

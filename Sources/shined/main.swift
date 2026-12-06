@@ -147,16 +147,12 @@ Task {
             let lock = NSLock()
             var heard: [(Date, Int)] = []
             manager.onAdvertisement = { s in
-                lock.lock()
-                heard.append((Date(), s.rssi))
-                lock.unlock()
+                lock.withLock { heard.append((Date(), s.rssi)) }
             }
             log("Listening for 40s")
             _ = try? await manager.scanForShine(timeout: 40) { _ in false }
             manager.onAdvertisement = nil
-            lock.lock()
-            let times = heard
-            lock.unlock()
+            let times = lock.withLock { heard }
             let gaps = zip(times.dropFirst(), times).map { $0.0.timeIntervalSince($1.0) }.sorted()
             let rssi = times.map(\.1).filter { $0 < 0 }.sorted()
             if gaps.isEmpty {
