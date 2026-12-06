@@ -80,21 +80,23 @@ struct StepsChart: View {
         }
     }
 
+    /// A mark per bar, so that each label can be centred under its own column; only
+    /// every `every`th one is labelled.
     private var axis: some AxisContent {
-        let stride: Calendar.Component
-        let count: Int
+        let every: Int
         let format: Date.FormatStyle
         switch period {
-        case .day: (stride, count, format) = (.hour, 6, .dateTime.hour())
-        case .week: (stride, count, format) = (.day, 1, .dateTime.weekday(.narrow))
-        case .month: (stride, count, format) = (.day, 7, .dateTime.day())
-        case .year: (stride, count, format) = (.month, 1, .dateTime.month(.narrow))
-        case .forever:
-            (stride, count, format) = (.month, 4, .dateTime.month(.abbreviated).year(.twoDigits))
+        case .day: (every, format) = (6, .dateTime.hour())
+        case .week: (every, format) = (1, .dateTime.weekday(.abbreviated))
+        case .month: (every, format) = (7, .dateTime.day())
+        case .year: (every, format) = (1, .dateTime.month(.narrow))
+        case .forever: (every, format) = (4, .dateTime.month(.abbreviated).year(.twoDigits))
         }
-        return AxisMarks(values: .stride(by: stride, count: count)) { _ in
-            AxisGridLine()
-            AxisValueLabel(format: format)
+        return AxisMarks(values: .stride(by: period.bucket)) { value in
+            if value.index % every == 0 {
+                AxisGridLine()
+                AxisValueLabel(format: format, centered: true, collisionResolution: .disabled)
+            }
         }
     }
 }

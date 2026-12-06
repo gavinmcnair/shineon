@@ -9,6 +9,8 @@ enum Page: Equatable {
 struct PanelView: View {
     @ObservedObject var daemon: SyncDaemon
     @State var page = Page.home
+    /// The graph the main page opens on.
+    var period = Period.day
     @State private var selected: String?
 
     private var current: DeviceRecord? {
@@ -25,7 +27,7 @@ struct PanelView: View {
             switch page {
             case .home:
                 if let device = current {
-                    HomeView(daemon: daemon, device: device).id(device.serial)
+                    HomeView(daemon: daemon, device: device, period: period).id(device.serial)
                 } else {
                     welcome
                 }

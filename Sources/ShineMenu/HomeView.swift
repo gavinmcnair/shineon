@@ -4,7 +4,7 @@ import SwiftUI
 struct HomeView: View {
     @ObservedObject var daemon: SyncDaemon
     let device: DeviceRecord
-    @State private var period = Period.day
+    @State var period = Period.day
     @State private var anchor = Date()
 
     var body: some View {
@@ -36,19 +36,18 @@ struct HomeView: View {
         }
     }
 
-    /// Today's share of the goal, from the tracker's own counter. Nil unless it was
-    /// read today.
+    /// Raw points in today's downloaded minutes. Not the tracker's own counter,
+    /// which a sync around midnight can catch before it has reset.
+    private var pointsToday: Int { daemon.pointsToday(device.serial) }
+
     private var progress: Double? {
-        guard let seen = device.lastSeen, Calendar.current.isDateInToday(seen),
-              let points = device.currentPoints, let goal = device.goalPoints, goal > 0
-        else { return nil }
-        return Double(points) / Double(goal)
+        guard let goal = device.goalPoints, goal > 0 else { return nil }
+        return Double(pointsToday) / Double(goal)
     }
 
     private var goalText: String {
-        guard progress != nil, let points = device.currentPoints, let goal = device.goalPoints
-        else { return "No goal reading yet today" }
-        return "\(Points.shown(points)) of "
+        guard let goal = device.goalPoints else { return "Sync to read your goal" }
+        return "\(Points.shown(pointsToday).formatted()) of "
             + "\(Points.shown(goal).formatted()) points today"
     }
 

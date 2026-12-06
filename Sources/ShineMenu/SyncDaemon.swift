@@ -254,6 +254,12 @@ final class SyncDaemon: ObservableObject {
         objectWillChange.send()
     }
 
+    func pointsToday(_ serial: String) -> Int {
+        guard let day = Calendar.current.dateInterval(of: .day, for: Date()) else { return 0 }
+        let minutes = (try? database?.minutes(serial: serial, in: day)) ?? []
+        return minutes.reduce(0) { $0 + $1.points }
+    }
+
     /// A date in the nearest earlier (or later) period that has data.
     func neighbour(_ serial: String, _ period: Period, of date: Date, earlier: Bool) -> Date? {
         let interval = period.interval(containing: date)

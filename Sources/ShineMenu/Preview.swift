@@ -22,6 +22,10 @@ enum Preview {
                              to: folder.appendingPathComponent("\(name)-\(suffix).png"))
                     }
                 }
+                for period in Period.allCases {
+                    draw(PanelView(daemon: daemon, period: period), .aqua,
+                         to: folder.appendingPathComponent("graph-\(period.rawValue).png"))
+                }
                 exit(0)
             }
         }
