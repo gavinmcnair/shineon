@@ -75,6 +75,13 @@ struct StepsChart: View {
             .chartXScale(domain: interval.start...interval.end)
             .chartXAxis { axis }
             .chartYScale(domain: 0...max(10, shown.map(\.steps).max() ?? 0, (goal ?? 0) * 11 / 10))
+            // The whole column opens, so that a short bar is as easy to hit as a tall one.
+            .chartOverlay { chart in
+                GeometryReader { space in
+                    Rectangle().fill(.clear).contentShape(Rectangle())
+                        .onTapGesture { point in open(point, chart, space, within: interval) }
+                }
+            }
             .frame(height: 110)
             .padding(.leading, period == .forever ? 10 : 0)
             .overlay {
@@ -99,6 +106,18 @@ struct StepsChart: View {
             }
         }
         .card()
+    }
+
+    /// Switches to the day (or, from a year, the month) whose bar was clicked.
+    private func open(
+        _ point: CGPoint, _ chart: ChartProxy, _ space: GeometryProxy, within shown: DateInterval
+    ) {
+        guard let plot = chart.plotFrame,
+              let date: Date = chart.value(atX: point.x - space[plot].origin.x),
+              date >= shown.start, date < shown.end,
+              let next = period.drillDown(date) else { return }
+        anchor = next.start
+        period = next.period
     }
 
     /// The months from the first bar to the last.

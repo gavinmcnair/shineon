@@ -92,6 +92,18 @@ final class AnalysisTests: XCTestCase {
         XCTAssertLessThan(night.asleepMinutes, counted - 20)
     }
 
+    func testClickingABarOpensItsDayOrMonth() throws {
+        let calendar = Calendar.current
+        let now = calendar.date(from: DateComponents(year: 2026, month: 6, day: 10, hour: 12))!
+        let afternoon = now - 86400 + 3600
+        let day = try XCTUnwrap(Period.week.drillDown(afternoon, now: now))
+        XCTAssertEqual(day.period, .day)
+        XCTAssertEqual(day.start, calendar.startOfDay(for: afternoon))
+        XCTAssertEqual(Period.year.drillDown(afternoon, now: now)?.period, .month)
+        XCTAssertNil(Period.month.drillDown(now + 86400 * 2, now: now))
+        XCTAssertNil(Period.day.drillDown(afternoon, now: now))
+    }
+
     /// Quiet time in the evening is not sleep when getting into bed follows it.
     func testNightStartsWhenTheWearerSettles() throws {
         var minutes = night(restlessEvery: 45)

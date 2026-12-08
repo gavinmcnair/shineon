@@ -25,6 +25,16 @@ public enum Period: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
+    /// Where a click on the bar holding `date` leads: a day from a week or month, a
+    /// month from a year or all time. Nil for a day's own hours and for the future.
+    public func drillDown(
+        _ date: Date, now: Date = Date(), calendar: Calendar = .current
+    ) -> (period: Period, start: Date)? {
+        guard self != .day, let bar = calendar.dateInterval(of: bucket, for: date),
+              bar.start <= now else { return nil }
+        return (bucket == .day ? .day : .month, bar.start)
+    }
+
     /// The calendar period containing `date`, in local time. `forever` is unbounded.
     public func interval(containing date: Date, calendar: Calendar = .current) -> DateInterval {
         guard let span else { return DateInterval(start: .distantPast, end: .distantFuture) }
