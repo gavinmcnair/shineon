@@ -43,6 +43,13 @@ public enum SleepDetector {
     /// Minutes of unbroken rest below which sleep counts for half.
     private static let shortestRestfulStretch = 75
 
+    /// Getting into bed shows as this many restless minutes out of twenty.
+    private static let settlingMinutes = 10
+    /// A night still has this long to run after the wearer settles.
+    private static let nightAfterSettling = 240
+    /// Walking this much within twenty minutes of a morning is getting up.
+    private static let gettingUpSteps = 100
+
     /// Minutes whose surroundings look like a tracker lying on its own.
     private static func onTable(_ minutes: [Minute]) -> [Bool] {
         let flat = minutes.map { $0.variance >= 0 && $0.variance <= tableVariance }
@@ -200,6 +207,30 @@ public enum SleepDetector {
             (($0.count >= 20 && meanSteps($0) > 1) || $0.count >= 60) && !interruption($0)
         }
         let lastLight = state.lastIndex(of: .light) ?? n - 1
+        /// The minute the wearer last settled down: the end of a bout of movement
+        /// between 19:00 and 02:00 with most of a night still to come. Stillness before
+        /// it was resting, reading or the tracker lying about, not sleep.
+        func settled(_ range: ClosedRange<Int>) -> Int? {
+            let restless = { (i: Int) in minutes[i].variance > 50 }
+            return range.reversed().first { i in
+                guard restless(i), range.upperBound - i >= nightAfterSettling else { return false }
+                let hour = calendar.component(.hour, from: minutes[i].start)
+                guard hour >= 19 || hour < 2 else { return false }
+                return (max(0, i - 19)...i).filter(restless).count >= settlingMinutes
+            }
+        }
+        /// The first minute of getting up for the day: a real walk in the morning, after
+        /// most of a night, with less than an hour of the night said to follow it.
+        func gotUp(_ range: ClosedRange<Int>) -> Int? {
+            range.first { i in
+                guard minutes[i].steps > 0, i - range.lowerBound >= nightAfterSettling,
+                      range.upperBound - i < 80,
+                      (5..<12).contains(calendar.component(.hour, from: minutes[i].start))
+                else { return false }
+                return (i..<min(n, i + 20)).reduce(0) { $0 + minutes[$1].steps } >= gettingUpSteps
+            }
+        }
+        let off = Wear.flags(minutes)
         var found: [SleepSession] = []
         var accepted = -1
         for mark in marks where mark > accepted {
@@ -237,6 +268,13 @@ public enum SleepDetector {
                restless(c.range) <= c.range.count / 60 + 1 {
                 end = w.range.lowerBound - 1
             }
+            if start < end, let bed = settled(start...end) {
+                start = (bed + 1...end).first { state[$0] != .awake } ?? end
+            }
+            if start < end, let up = gotUp(start...end) { end = up - 1 }
+            // A tracker that was off says nothing about sleep.
+            while start < end, off[start] || state[start] == .awake { start += 1 }
+            while start < end, off[end] || state[end] == .awake { end -= 1 }
             guard start < end else { continue }
 
             let span = start...end
@@ -244,8 +282,9 @@ public enum SleepDetector {
             guard let first = span.first(where: { quiet[$0] }),
                   let last = span.last(where: { quiet[$0] }),
                   (first...last).filter({ !quiet[$0] }).count > length / 60 + 1 else { continue }
-            let deep = span.filter { state[$0] == .deep }.count
-            let asleep = span.filter { state[$0] != .awake }.count
+            let worn = { (i: Int) in off[i] ? SleepStage.awake : state[i] }
+            let deep = span.filter { worn($0) == .deep }.count
+            let asleep = span.filter { worn($0) != .awake }.count
             guard (150...1200).contains(asleep), Double(asleep) / Double(length) >= 0.6 else {
                 continue
             }
@@ -260,7 +299,7 @@ public enum SleepDetector {
             }
             // Getting to sleep and waking take time: a stretch of less than 75 minutes
             // cannot have been deep, and counts for half.
-            var stages = span.map { state[$0] }
+            var stages = span.map(worn)
             let (credited, creditedDeep) = credit(&stages)
             let quality = score(
                 asleep: credited, deep: creditedDeep, length: length, penalty: penalty)

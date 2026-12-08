@@ -6,6 +6,7 @@ enum Theme {
     static let violet = Color(red: 0.52, green: 0.38, blue: 0.95)
     static let teal = Color(red: 0.15, green: 0.72, blue: 0.68)
 
+    static let unworn = Color.gray.opacity(0.28)
     static let accent = LinearGradient(
         colors: [coral, violet], startPoint: .topLeading, endPoint: .bottomTrailing)
     static let bars = LinearGradient(

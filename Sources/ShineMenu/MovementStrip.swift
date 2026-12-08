@@ -2,7 +2,8 @@ import ShineKit
 import SwiftUI
 
 /// How much the tracker moved around a stretch of sleep, to set its ends by eye.
-/// The chosen span is shaded; tall bars are restless minutes.
+/// The chosen span is shaded, grey where the tracker was off; tall bars are restless
+/// minutes.
 struct MovementStrip: View {
     let minutes: [Minute]
     let window: DateInterval
@@ -19,6 +20,12 @@ struct MovementStrip: View {
                     context.fill(
                         Path(CGRect(x: left, y: 0, width: right - left, height: size.height)),
                         with: .color(Theme.violet.opacity(0.22)))
+                }
+                for off in Wear.unworn(minutes) {
+                    context.fill(
+                        Path(CGRect(x: x(off.start), y: 0, width: x(off.end) - x(off.start),
+                                    height: size.height)),
+                        with: .color(Theme.unworn))
                 }
                 let width = max(0.7, size.width / CGFloat(window.duration / 60))
                 for minute in minutes {

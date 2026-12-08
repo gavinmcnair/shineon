@@ -11,6 +11,8 @@ public struct TimelineEvent: Equatable, Identifiable, Sendable {
         case ate(Meal)
         /// The tracker's clock moved by this many minutes, as after travel.
         case zoneChanged(Int)
+        /// The tracker was off, so nothing here was recorded about the wearer.
+        case notWorn(DateInterval)
     }
 
     public let at: Date
@@ -34,6 +36,7 @@ public enum Timeline {
     ) throws -> [TimelineEvent] {
         guard let interval = calendar.dateInterval(of: .day, for: day) else { return [] }
         var events = report.sleep.map { TimelineEvent(at: $0.end, kind: .woke($0)) }
+        events += report.unworn.map { TimelineEvent(at: $0.start, kind: .notWorn($0)) }
 
         let goal = try database.goal(serial: serial, on: day, calendar: calendar)
         let pointsGoal = try database.devices().first { $0.serial == serial }?.goalPoints ?? 2500

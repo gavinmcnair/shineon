@@ -46,6 +46,8 @@ detected.
 | Steps while asleep | Not known | Left out of step and point totals unless 20+ within 3 minutes | Rolling over registers as steps |
 | Short walks in the night | Not known | Under 100 steps between two good stretches of sleep do not end it | Toilet trips are normal |
 | Short rests | Counted in full | Under 75 minutes counts half, never deep | Getting to sleep and waking take time |
+| Quiet evenings | Counted as sleep if long enough | The night starts after you settle, and ends when you get up and walk | Sitting at a laptop reads like sleep |
+| Tracker taken off | Not shown | Greyed on the day graph, listed in the day, never counted as sleep | Quiet is not the same as unworn |
 | Firmware update | Downloaded from the server | Never attempted | No trusted image, and a failure could brick it |
 
 ## Gone with the servers

@@ -62,6 +62,10 @@ struct TimelineRow: View {
             return ("scalemass.fill", Theme.teal, "Weighed \(value)", nil)
         case .ate(let meal):
             return ("fork.knife", Theme.amber, meal.name, nil)
+        case .notWorn(let off):
+            let until = off.end.formatted(date: .omitted, time: .shortened)
+            return ("circle.slash", .secondary, "Not worn",
+                    "until \(until) · \(Duration.text(Int(off.duration / 60)))")
         case .zoneChanged(let minutes):
             let hours = String(format: "%g", Double(abs(minutes)) / 60)
             return ("globe", Theme.teal,

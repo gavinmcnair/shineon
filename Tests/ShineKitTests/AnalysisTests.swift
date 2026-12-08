@@ -81,15 +81,46 @@ final class AnalysisTests: XCTestCase {
     func testShortRestfulStretchCountsForHalf() throws {
         var minutes = night(restlessEvery: 45)
         // Two spells awake, 50 minutes apart.
-        for i in Array(150..<170) + Array(220..<240) {
+        for i in Array(300..<320) + Array(370..<390) {
             minutes[i].variance = 10000
             minutes[i].steps = 1
         }
         let night = try XCTUnwrap(SleepDetector.sessions(minutes).first)
-        let first = Int(minutes[172].start.timeIntervalSince(night.start) / 60)
+        let first = Int(minutes[322].start.timeIntervalSince(night.start) / 60)
         XCTAssertFalse(night.stages[first..<(first + 46)].contains(.deep))
         let counted = night.stages.filter { $0 != .awake }.count
         XCTAssertLessThan(night.asleepMinutes, counted - 20)
+    }
+
+    /// Quiet time in the evening is not sleep when getting into bed follows it.
+    func testNightStartsWhenTheWearerSettles() throws {
+        var minutes = night(restlessEvery: 45)
+        for i in 100..<130 { minutes[i].variance = 400 } // 23:40, into bed
+        let found = try XCTUnwrap(SleepDetector.sessions(minutes).first)
+        XCTAssertGreaterThanOrEqual(found.start, minutes[130].start)
+        XCTAssertLessThan(found.start, minutes[145].start)
+    }
+
+    func testMorningWalkEndsTheNight() throws {
+        var minutes = night(restlessEvery: 45)
+        // Up at 06:00, then still again.
+        for i in 480..<495 { minutes[i].steps = 12 }
+        for i in 495..<600 {
+            minutes[i] = Minute(start: minutes[i].start, steps: 0, points: 0, variance: 15)
+        }
+        let found = try XCTUnwrap(SleepDetector.sessions(minutes).first)
+        XCTAssertLessThanOrEqual(found.end, minutes[480].start)
+    }
+
+    func testTrackerLyingOnItsOwnIsNotWorn() {
+        var minutes = night(restlessEvery: 45)
+        for i in 100..<200 { minutes[i].variance = i % 30 == 0 ? 3 : 2 }
+        let off = Wear.unworn(minutes)
+        XCTAssertEqual(off, [DateInterval(start: minutes[100].start, end: minutes[200].start)])
+        // A still sleeper reads mostly 3, and a short flat spell proves nothing.
+        for i in 100..<200 { minutes[i].variance = i % 3 == 0 ? 2 : 3 }
+        for i in 250..<280 { minutes[i].variance = 2 }
+        XCTAssertEqual(Wear.unworn(minutes), [])
     }
 
     /// With triple taps meaning sleep, a tap in the evening is bedtime and one in the

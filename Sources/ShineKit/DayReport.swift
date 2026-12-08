@@ -9,6 +9,8 @@ public struct DayReport: Equatable, Sendable {
     public var sleep: [SleepSession] = []
     /// A likely night, offered when none was found.
     public var suggestedSleep: DateInterval?
+    /// When the tracker was off, within this day.
+    public var unworn: [DateInterval] = []
 
     public init() {}
 
@@ -56,6 +58,11 @@ public struct DayReport: Equatable, Sendable {
         let nights = filled(try database.minutes(serial: serial, in: around))
         let known = nightSessions(nights, corrections: corrections, calendar: calendar)
         report.sleep = known.filter { $0.end > interval.start && $0.end <= interval.end }
+        // A night the user vouches for was worn, whatever the readings say.
+        report.unworn = Wear.unworn(nights).compactMap { $0.intersection(with: interval) }
+            .filter { off in
+                off.duration > 0 && !known.contains { $0.start < off.end && off.start < $0.end }
+            }
         if report.sleep.isEmpty,
            let span = SleepSuggestion.night(nights, endingOn: day, calendar: calendar) {
             // Not over sleep already recorded, nor once the user has had their say.

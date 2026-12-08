@@ -347,6 +347,14 @@ Where Shine On! **differs** from the official app, on purpose:
    deep.
 4. **Steps in bed** (movement while asleep) are left out of step totals unless 20 or
    more come within a few minutes.
+5. **Bedtime.** The night starts after the last bout of movement (10 restless minutes,
+   variance over 50, within 20) between 19:00 and 02:00 that has 4 hours of night
+   after it. Quiet evenings read the same as sleep; getting into bed does not.
+6. **Getting up.** A morning walk of 100 steps within 20 minutes, after 4 hours, ends
+   the night if less than 80 minutes of it would follow.
+7. **Not worn.** At least 45 minutes without steps in which 80% of the minutes around
+   each read variance 2 or less. In storage the tracker reads 2 or less in 99% of
+   minutes; a still sleeper mostly reads 3 or more [H]. Such time is never sleep.
 
 ## 11. Building an app on a phone
 

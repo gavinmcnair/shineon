@@ -19,6 +19,7 @@ struct StepsChart: View {
 
         let points = period == .day && showPoints
         let shown = points ? daemon.quarterHours(serial, day: anchor) : buckets
+        let unworn = period == .day ? daemon.report(serial, day: anchor).unworn : []
 
         // Bars are days only in these two, so only there can a daily goal be drawn.
         let goal: Int? = period == .week || period == .month
@@ -40,6 +41,13 @@ struct StepsChart: View {
                 arrow("chevron.right", to: later)
             }
             Chart {
+                // Behind the bars: when the tracker was off.
+                ForEach(unworn, id: \.start) { off in
+                    RectangleMark(
+                        xStart: .value("Off", off.start), xEnd: .value("On", off.end))
+                        .foregroundStyle(Theme.unworn)
+                        .accessibilityLabel("Not worn")
+                }
                 ForEach(shown) { entry in
                     if points {
                         BarMark(
@@ -73,6 +81,12 @@ struct StepsChart: View {
                 if shown.allSatisfy({ $0.steps == 0 }) {
                     Text(shown.isEmpty ? "No data" : points ? "No points" : "No steps")
                         .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            if !unworn.isEmpty {
+                HStack(spacing: 4) {
+                    RoundedRectangle(cornerRadius: 2).fill(Theme.unworn).frame(width: 9, height: 9)
+                    Text("Not worn").font(.caption2).foregroundStyle(.secondary)
                 }
             }
             if period == .day {
