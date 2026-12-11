@@ -12,6 +12,12 @@ guesses to be tuned against real nights and days.
   earlier battery, nothing can re-date it later. One second Shine 1 brought back about
   18 days of zero-step minutes dated March–April 2013. Decide whether to hide or drop
   such files (zero steps, dated from the reset epoch), and whether to ask first.
+- **Never import zero-step recordings.** A file (or a long stretch) with no steps at
+  all is a tracker lying unused, such as in a drawer, and should not enter history,
+  whatever its date. Keep it in `raw_files` so nothing is lost, but don't turn it into
+  minutes. Judge per file or per stretch of hours, not per minute: most sleep minutes
+  have zero steps, and sleep detection needs them. Then remove the zero-step 2013
+  minutes already imported from the second Shine.
 - **`data_through` for the second Shine reads 2013-04-08** although its minutes run to
   January 2014. Check how it is worked out when files arrive out of order.
 - **"0 steps" report (6 Dec).** The user saw 0 steps once; the data was intact. Never
