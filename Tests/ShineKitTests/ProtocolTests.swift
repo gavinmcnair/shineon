@@ -70,5 +70,8 @@ final class ProtocolTests: XCTestCase {
     func testSerialFromAdvertisement() {
         let data = Data([0xdf, 0x00] + Array("SH00000TST".utf8))
         XCTAssertEqual(Sighting.serial(fromManufacturerData: data), "SH00000TST")
+        // A second Shine 1 starts with other bytes.
+        let other = Data([0xbe, 0x00] + Array("SH00000TST".utf8))
+        XCTAssertEqual(Sighting.serial(fromManufacturerData: other), "SH00000TST")
     }
 }

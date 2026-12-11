@@ -43,7 +43,7 @@ fastest way to see the protocol in action.
 
 | Bytes | Meaning |
 |---|---|
-| 0-1 | Company id `DF 00` (0x00DF) |
+| 0-1 | Varies between trackers (`DF 00` on one Shine 1, `BE 00` on another), so not a fixed company id; ignore it |
 | 2-11 | The serial number as 10 ASCII characters, e.g. `SH0xxxxxxx` |
 
 So a tracker can be recognised and told apart from others **without connecting**. The
