@@ -15,8 +15,13 @@ usage: shined discover|sync|time|lights|radio|erase [--count n] [--set HH:MM] [-
   report [yyyy-mm-dd]  show a day's sleep result and the movement behind it
   --set      with time: set the clock to HH:MM today, to test the display
   discover   wait for a Shine (tap it), dump its services and values, disconnect
+  inspect    read-only: ask for the settings, list the files and download the first,
+             saving it beside the log; writes and erases nothing
   --timeout  how long to wait for it to advertise (default 120)
   --all      also log every other advertising device, for troubleshooting
+  --serial   only use a tracker whose serial starts with this, e.g. S2
+  --id       use the tracker with this Bluetooth identifier without scanning, for one
+             that macOS holds connected (a paired Shine 2) and so does not advertise
 """
 
 var arguments = Array(CommandLine.arguments.dropFirst())
@@ -88,7 +93,7 @@ if arguments.first == "export" {
         exit(1)
     }
 }
-guard let mode = arguments.first, ["discover", "sync", "time", "erase", "lights", "radio"].contains(mode) else {
+guard let mode = arguments.first, ["discover", "inspect", "sync", "time", "erase", "lights", "radio"].contains(mode) else {
     print(usage)
     exit(2)
 }
@@ -96,6 +101,8 @@ arguments.removeFirst()
 
 var timeout: TimeInterval = 120
 var logAll = false
+var serialPrefix: String?
+var knownID: UUID?
 var testTime: Date?
 var eraseLimit = 1
 while !arguments.isEmpty {
@@ -125,6 +132,18 @@ while !arguments.isEmpty {
             exit(2)
         }
         testTime = date
+    case "--serial":
+        guard !arguments.isEmpty else {
+            print(usage)
+            exit(2)
+        }
+        serialPrefix = arguments.removeFirst()
+    case "--id":
+        guard !arguments.isEmpty, let id = UUID(uuidString: arguments.removeFirst()) else {
+            print(usage)
+            exit(2)
+        }
+        knownID = id
     case "--all":
         logAll = true
     default:
@@ -178,7 +197,18 @@ Task {
             }
             exit(0)
         }
-        let (peripheral, sighting) = try await manager.scanForShine(timeout: timeout)
+        let (peripheral, sighting): (CBPeripheral, Sighting)
+        if let knownID {
+            guard let known = manager.knownPeripheral(knownID) else {
+                throw ProtocolError.unexpectedReply("this Mac does not know \(knownID)")
+            }
+            log("Using known tracker \(knownID) without scanning")
+            (peripheral, sighting) = (known, Sighting(id: knownID, serial: nil, rssi: 0))
+        } else {
+            (peripheral, sighting) = try await manager.scanForShine(timeout: timeout) { seen in
+                serialPrefix.map { seen.serial?.hasPrefix($0) == true } ?? true
+            }
+        }
         try await manager.connect(peripheral, attempts: 6)
         log("Connected to \(peripheral.name ?? "?")")
         do {
@@ -229,6 +259,8 @@ Task {
                         try await Task.sleep(nanoseconds: 1_000_000_000)
                     }
                 }
+            } else if mode == "inspect" {
+                try await inspect(manager, peripheral)
             } else {
                 try await manager.dumpGATT(of: peripheral)
             }
@@ -245,3 +277,52 @@ Task {
     }
 }
 dispatchMain()
+
+/// Asks an untested tracker what it holds without changing anything: only get
+/// commands, the file list and one file download. Every reply is logged raw.
+func inspect(_ manager: ShineBLEManager, _ peripheral: CBPeripheral) async throws {
+    let session = try await ShineSession.open(manager, peripheral)
+    let gets: [(String, [UInt8])] = [
+        ("time", [0x01, 0x04]), ("goal", [0x01, 0x05]), ("points", [0x01, 0x06]),
+        ("battery", [0x01, 0x08]), ("clock display", [0x01, 0x07, 0x02]),
+        ("triple tap", [0x01, 0x07, 0x03]), ("tagging state", [0x01, 0x07, 0x09]),
+        ("button mapping type", [0x01, 0x0b, 0xff]),
+    ]
+    for (name, bytes) in gets {
+        do {
+            let reply = try await session.get(Data(bytes))
+            log("GET \(name) \(Data(bytes).hex) -> \(reply.hex)")
+        } catch {
+            log("GET \(name) \(Data(bytes).hex) -> no reply (\(error))")
+        }
+    }
+    if let time = try? await session.time() {
+        log("Clock reads \(time.date), offset \(time.offsetMinutes) min "
+            + "(\(Int(time.date.timeIntervalSinceNow))s from this Mac)")
+    }
+    let count = try await session.fileCount()
+    log("FILES \(count) waiting")
+    guard count > 0 else { return }
+    let file = try await session.activityFile(0)
+    let saved = logURL.deletingPathExtension().appendingPathExtension("file0.bin")
+    try file.write(to: saved)
+    let b = [UInt8](file)
+    log("FILE 0: \(b.count) bytes, saved to \(saved.path)")
+    guard b.count >= 20 else { return }
+    let length = Int(b.u32(4)), start = Date(timeIntervalSince1970: TimeInterval(b.u32(8)))
+    let stored = b.count >= 4 ? b.suffix(4) : []
+    let crcStored = UInt32(stored[stored.startIndex]) | UInt32(stored[stored.startIndex + 1]) << 8
+        | UInt32(stored[stored.startIndex + 2]) << 16 | UInt32(stored[stored.startIndex + 3]) << 24
+    let crcOK = crc32(b.dropLast(4)) == crcStored
+    log(String(format: "FILE 0 header: handle %04x format 0x%02x length %d (%@) start %@ "
+        + "tz %d min, CRC %@", b.u16(0), b.u16(2), length,
+        length == b.count ? "matches" : "differs", "\(start)", Int(Int16(bitPattern: b.u16(14))),
+        crcOK ? "ok" : "MISMATCH"))
+    log("FILE 0 head: \(Data(b.prefix(64)).hex)")
+    if let parsed = try? ActivityFile(data: file) {
+        let steps = parsed.minutes.reduce(0) { $0 + $1.steps }
+        log("FILE 0 parses as a known format: \(parsed.minutes.count) minutes, \(steps) steps")
+    } else {
+        log("FILE 0 is not a format this app reads yet")
+    }
+}

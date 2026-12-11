@@ -266,11 +266,14 @@ extension ShineBLEManager: CBCentralManagerDelegate {
         let name = advertisementData[CBAdvertisementDataLocalNameKey] as? String
             ?? peripheral.name ?? ""
         let services = advertisementData[CBAdvertisementDataServiceUUIDsKey] as? [CBUUID] ?? []
+        let data = advertisementData[CBAdvertisementDataManufacturerDataKey] as? Data
+        // A Shine 2 advertises neither a name nor the service, only its serial.
         let isShine = ["shine", "misfit", "mfl"].contains { name.lowercased().contains($0) }
             || services.contains { $0.uuidString.hasPrefix("3DDA0001") }
+            || data.flatMap(Sighting.serial(fromManufacturerData:))
+                .map(Sighting.looksLikeShine) == true
 
         if isShine, let report = onAdvertisement {
-            let data = advertisementData[CBAdvertisementDataManufacturerDataKey] as? Data
             report(Sighting(
                 id: peripheral.identifier,
                 serial: data.flatMap(Sighting.serial(fromManufacturerData:)), rssi: RSSI.intValue))

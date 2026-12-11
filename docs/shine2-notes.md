@@ -29,7 +29,7 @@ Static reading only (jadx output, one class re-read in jadx fallback mode, resou
 | Firmware (0x2A26) | form `S2x.y.zzr`, e.g. gates `S21.1.14r` to `S21.1.16r` | [R `x92.b`, `kq1.a`] |
 | Advertisement | must list service `3dda0001-957f-7d4a-34a6-74696673696d` (AD types 2 to 7) | [R `ru1.f.a`, `ru1.d`] |
 | Serial in advertisement | manufacturer data (AD type 0xFF, length >= 13): skip 2-byte company id, next 10 bytes ASCII serial | [R `ru1.c`] |
-| Company id | not checked by the app. Ours requires 0x00DF (`Sighting.swift`), seen on the original; unverified for Shine 2 | [R] / [I] |
+| Company id | not checked by the app. Seen as `DF 00` on this Shine 2; the bytes vary between trackers, so ours ignores them (`Sighting.swift`) | [R] / [H] |
 | Local name | not used for matching advertisements | [R `ru1.f.onLeScan`] |
 | GATT required | 0x180A with 2A24, 2A26 (2A25 read for serial); `3dda0001` with 0002, 0003, 0004 | [R `yu1` service discovery] |
 | Battery | read with command `01 08`, not 0x180F | [R `qs1`] |
@@ -303,6 +303,37 @@ Time, goal, progress points, clock mode, tap flags, alarm set/clear, nudge, call
 9. Alarm a few minutes ahead, confirm it fires, then clear. Nudge with a short window, then disable.
 10. Button mapping only if taps misbehave; use the defaults in 4.8.
 11. Erase only after format is parsed correctly, files are verified stored, and erase order is re-observed on this firmware.
+
+## 10a. Seen on hardware (one Shine 2, December 2026)
+
+Read only; no Misfit commands sent.
+
+- **Advertisement:** manufacturer data `DF 00` + 10-byte ASCII serial (`S21…`). First
+  heard with **no name and no services**, later with the name `Shine`. So match on the
+  serial in the manufacturer data, not on name or service.
+- **Pairing is required.** Unpaired, it dropped the link about 4 s into reading 2A24 and
+  macOS showed a pairing request. After the user accepted, every read worked.
+- **Once paired, macOS keeps it connected**, so it no longer advertises. Reach it with
+  `retrievePeripherals(withIdentifiers:)` (`shined discover --id <uuid>`). Bonding can
+  be undone with Forget This Device.
+- Device information: manufacturer `Misfit`, model `S2.1.0`, serial `S21AZxxxxx`,
+  firmware `S21.1.15r.v4`, hardware `S2.B5.A8`, software `None`, system ID
+  `01..08`, regulatory `00 × 6`. macOS lists it as `Shine2`.
+- **Battery service 0x180F is present** (2A19 read and notify), unlike the original.
+- Misfit service: 0002 [write, notify], 0003 [writeNoRsp, notify], 0004 [writeNoRsp,
+  notify], 0005 [write, notify] — the same as the original. All four subscribed.
+- No unsolicited notifications in 5 s after subscribing.
+- **Get commands all answer** in the original's layouts (`shined inspect`):
+  time `03 04 …` (clock had reset to 2013-03-20 after the battery change, offset
+  field 1024), goal `03 05 00 c4 09 00` (2500 raw), points `03 06 00 00 00 00`,
+  battery `03 08 64` (100%), clock display `03 07 01`, triple tap `03 07 01`,
+  tagging state `03 07 00`, button mapping type `03 0b ff 02`.
+- **Files:** list `05` → `06 00`, `08 ff 00`; **130 files waiting**. Get `0x0101`
+  works as on the original (`02 01 01 00`, data, `08 01 01`); 2048 bytes in 5.4 s.
+- **File format 0x13**, as section 7 predicted: header length field matches, CRC-32 ok,
+  start 2019-08-13 18:32:02 UTC, tz +60. Byte 19 = 11 record-type pairs:
+  `fe 00, fd 00, d5 01, d7 01, dc 04, dd 01, de 01, e1 01, e2 09, e6 01, e7 07`.
+  Records begin `fe fe d5 02 50 14 d5 01 56 16 3c 0f 36 0d 73 fd …`.
 
 ## 11. Not determined
 - Advertised name, company id, real firmware version and file format of the user's unit.
