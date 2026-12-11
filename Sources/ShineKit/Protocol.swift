@@ -21,6 +21,8 @@ public enum ShineCommand {
     public static let getBattery = Data([0x01, 0x08])
     /// Called the pairing animation in the SDK. Sends no reply.
     public static let playAnimation = Data([0x02, 0xf1, 0x05])
+    /// Ends `playAnimation`. A Shine 2 plays it until told to stop.
+    public static let stopAnimation = Data([0x02, 0xf1, 0x07])
     public static let getTripleTap = Data([0x01, 0x07, 0x03])
     public static let getTaggingState = Data([0x01, 0x07, 0x09])
     public static let getClockDisplay = Data([0x01, 0x07, 0x02])

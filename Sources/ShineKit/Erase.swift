@@ -12,6 +12,9 @@ public extension ShineBLEManager {
         guard DeviceSupport.isTested(serial: serial) else {
             throw DatabaseError(description: "erasing is only allowed on a tested model")
         }
+        guard try database.allFilesReadable(serial: serial) else {
+            throw DatabaseError(description: "a stored file from this tracker can't be read yet")
+        }
         let session = try await ShineSession.open(self, peripheral)
 
         let hardwareLog = try await session.hardwareLog()

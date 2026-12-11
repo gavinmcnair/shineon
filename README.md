@@ -75,10 +75,16 @@ must also read like a tracker lying on a table, so that still sleepers keep thei
 night. A sleeper who hardly stirs at all (less than about once in 45 minutes) may
 still be missed; the app then offers the quiet stretch for you to accept.
 
-**Shine 2 is untested.** Until it has been tried, any tracker whose serial doesn't
-start `SH` only has its clock set and its recordings copied; nothing else is written
-and nothing is erased. See [docs/shine2-notes.md](docs/shine2-notes.md) for what static
-analysis suggests, and the order to test it in.
+**Shine 2.** A Shine 2 must first be paired in System Settings > Bluetooth (macOS
+asks when it first connects). Once paired it stays connected and no longer advertises,
+so **Add a Shine** lists it as "(paired)" rather than waiting for a tap. Its recordings
+(format 0x13) are read and erased like the original's. Its settings card adds what the
+official app offered for it: **Show my Shine**, one **alarm** (once or every day, with
+"wake me up early" by up to 30 minutes) and the **move reminder** (active hours and
+20 to 120 minutes still). The tracker can't report these back, so the app sends them at
+every sync, as the official app did. The triple-tap activity is sent to it too. Call,
+text and app alerts came from the phone in the official app and have no Mac equivalent yet. See [docs/shine2-notes.md](docs/shine2-notes.md).
+Any other model only has its clock set and its recordings copied.
 
 ## For developers
 

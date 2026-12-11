@@ -53,6 +53,41 @@ public struct ShineSession {
             type: c.properties.contains(.write) ? .withResponse : .withoutResponse)
     }
 
+    /// Writes one command to the command characteristic, then returns every
+    /// notification that arrives within `listen` seconds. For hardware tests.
+    public func exchange(_ request: Data, listen: TimeInterval) async throws -> [(CBUUID, Data)] {
+        manager.clearNotifications()
+        try await send(request, to: command)
+        var heard: [(CBUUID, Data)] = []
+        let until = Date().addingTimeInterval(listen)
+        while case let left = until.timeIntervalSinceNow, left > 0 {
+            do {
+                heard.append(try await manager.nextNotification(timeout: left))
+            } catch ShineError.timeout {
+                break
+            }
+        }
+        return heard
+    }
+
+    /// Opens the live event stream (file handle 0x8E00), logs what arrives for
+    /// `seconds`, then aborts it with `07 00 8e`.
+    public func streamEvents(for seconds: TimeInterval) async throws -> [(CBUUID, Data)] {
+        manager.clearNotifications()
+        try await send(ShineCommand.getFile(0x8e00), to: control)
+        var heard: [(CBUUID, Data)] = []
+        let until = Date().addingTimeInterval(seconds)
+        while case let left = until.timeIntervalSinceNow, left > 0 {
+            do {
+                heard.append(try await manager.nextNotification(timeout: left))
+            } catch ShineError.timeout {
+                break
+            }
+        }
+        try await send(Data([0x07, 0x00, 0x8e]), to: control)
+        return heard
+    }
+
     /// Sends a get command and returns the matching `03 <id>` reply.
     public func get(_ request: Data) async throws -> Data {
         manager.clearNotifications()
@@ -104,6 +139,10 @@ public struct ShineSession {
     }
 
     /// Lights up the face so you can see that a sync is happening.
+    public func stopAnimation() async throws {
+        try await send(ShineCommand.stopAnimation, to: command)
+    }
+
     public func playAnimation() async throws {
         try await send(ShineCommand.playAnimation, to: command)
     }

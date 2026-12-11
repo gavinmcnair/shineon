@@ -13,6 +13,26 @@ final class DatabaseTests: XCTestCase {
         try? FileManager.default.removeItem(at: folder)
     }
 
+    /// A file kept only as bytes means the tracker's copy is the only readable one.
+    func testUnreadableFileBlocksErasing() throws {
+        let db = try ShineDatabase(url: folder.appendingPathComponent("test.sqlite"))
+        var good = Data([0x01, 0x01, 0x12, 0x00])
+        good.append(littleEndian: UInt32(22))
+        good.append(littleEndian: UInt32(1_500_000_000))
+        good.append(contentsOf: [0, 0, 0, 0, 10, 3])
+        good.append(littleEndian: crc32(good))
+        try db.ingest(good, file: try ActivityFile(data: good), serial: "S2")
+        XCTAssertTrue(try db.allFilesReadable(serial: "S2"))
+
+        var odd = Data([0x01, 0x01, 0x14, 0x00])
+        odd.append(littleEndian: UInt32(22))
+        odd.append(contentsOf: [UInt8](repeating: 0, count: 10))
+        odd.append(littleEndian: crc32(odd))
+        try db.ingest(odd, file: nil, serial: "S2")
+        XCTAssertFalse(try db.allFilesReadable(serial: "S2"))
+        XCTAssertTrue(try db.allFilesReadable(serial: "SH"))
+    }
+
     func testDeviceRoundTripAndForgetKeepsActivity() throws {
         let url = folder.appendingPathComponent("test.sqlite")
         var device = DeviceRecord(serial: "SERIAL0001")

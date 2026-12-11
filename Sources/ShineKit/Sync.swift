@@ -20,13 +20,36 @@ public extension ShineBLEManager {
         let session = try await ShineSession.open(self, peripheral)
         // On a model we haven't tried, set the clock and copy data, and nothing more.
         let tested = DeviceSupport.isTested(serial: record.serial)
-        if animate, tested {
-            do {
-                try await session.playAnimation()
-            } catch {
-                log("Animation rejected: \(error.localizedDescription)") // cosmetic only
-            }
+        guard animate, tested else {
+            return try await sync(session, record: &record, database: database)
         }
+        do {
+            try await session.playAnimation()
+        } catch {
+            log("Animation rejected: \(error.localizedDescription)") // cosmetic only
+        }
+        // Long enough to spot the tracker, even when the sync itself is quick.
+        let shown = Date().addingTimeInterval(6)
+        // The Shine 2 keeps the animation going until told to stop, so it shows for
+        // exactly as long as the sync. The original stops by itself and ignores this.
+        do {
+            try await sync(session, record: &record, database: database)
+        } catch {
+            try? await session.stopAnimation()
+            throw error
+        }
+        let left = shown.timeIntervalSinceNow
+        // The original stops by itself, so only a Shine 2 needs holding.
+        if left > 0, DeviceSupport.hasAlarm(serial: record.serial) {
+            try? await Task.sleep(nanoseconds: UInt64(left * 1e9))
+        }
+        try? await session.stopAnimation()
+    }
+
+    private func sync(
+        _ session: ShineSession, record: inout DeviceRecord, database: ShineDatabase
+    ) async throws {
+        let tested = DeviceSupport.isTested(serial: record.serial)
         let zone = TimeZone.current
         // Note a reset clock before setting it, in case the link drops afterwards.
         let before = try await session.time().date.timeIntervalSinceNow
@@ -55,6 +78,14 @@ public extension ShineBLEManager {
                 try database.confirm(wanted, held: held, serial: serial)
             }
         }
+        if DeviceSupport.hasAlarm(serial: serial) {
+            _ = await attempt("alarm and move reminder") {
+                let wanted = try database.shine2Settings(serial: serial)
+                let now = Date()
+                try await session.apply(wanted, at: now)
+                try database.confirmShine2(wanted, at: now, serial: serial)
+            }
+        }
         record.battery = await attempt("battery") { try await session.battery() }
         if let percent = record.battery {
             _ = await attempt("battery history") {
@@ -74,7 +105,9 @@ public extension ShineBLEManager {
                     try database.setPendingClockDrift(nil, serial: serial)
                 }
             }
-            if tested, through != nil, count >= FileBatch.eraseAt {
+            // Never erase the tracker's copy of a file kept only as raw bytes.
+            let readable = (try? database.allFilesReadable(serial: serial)) ?? false
+            if tested, readable, through != nil, count >= FileBatch.eraseAt {
                 let left: Int? = await attempt("freeing memory") {
                     try await trim(
                         session, count: count, keeping: FileBatch.keep,

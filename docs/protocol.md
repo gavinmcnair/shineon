@@ -202,7 +202,7 @@ Each file is a header, a run of records, and a CRC. It describes one minute at a
 | Bytes | Meaning |
 |---|---|
 | 0-1 | Handle |
-| 2-3 | **Format**: `0x11` or `0x12` (we only accept these; Shine 2 formats `0x13`, `0x14` exist [R]) |
+| 2-3 | **Format**: `0x11` or `0x12`; the Shine 2 writes `0x13` [H] (layout in shine2-notes.md section 7). `0x14` exists [R] and is not read |
 | 4-7 | Total length of the file, including this header and the CRC |
 | 8-11 | Start time, UTC seconds |
 | 12-13 | Milliseconds |

@@ -16,9 +16,9 @@ final class InsightTests: XCTestCase {
         try ShineDatabase(url: folder.appendingPathComponent("i.sqlite"))
     }
 
-    func testOnlyTheOriginalShineIsTrustedWithErase() {
+    func testOnlyKnownModelsAreTrustedWithErase() {
         XCTAssertTrue(DeviceSupport.isTested(serial: "SH00000TST"))
-        XCTAssertFalse(DeviceSupport.isTested(serial: "S200000TST"))
+        XCTAssertTrue(DeviceSupport.isTested(serial: "S200000TST"))
         XCTAssertFalse(DeviceSupport.isTested(serial: "F000000TST"))
     }
 

@@ -335,6 +335,68 @@ Read only; no Misfit commands sent.
   `fe 00, fd 00, d5 01, d7 01, dc 04, dd 01, de 01, e1 01, e2 09, e6 01, e7 07`.
   Records begin `fe fe d5 02 50 14 d5 01 56 16 3c 0f 36 0d 73 fd …`.
 
+- **All 130 files parse** with the 0x13 reader (`ActivityFile.format13`): each starts
+  60-64 s after the previous file's last minute, so record lengths from the header table
+  and "only minutes move the clock" hold. Each full file is 2048 bytes, 1000 minutes.
+  They cover 13 Aug to 12 Nov 2019 (worn only the first evening), and none is dated
+  after the clock reset: **the memory was full (130 files) and the tracker had stopped
+  recording**, so it needs erasing to record again. The `dc` (220) record has payload 4,
+  so its counters are the last four bytes; none occurred in these files.
+- `DeviceSupport.isTested` is now true for `S2`. Erase still needs every stored file to
+  parse (`allFilesReadable`).
+
+## 10b. Test plan results (11 December 2026, `shined try`)
+
+See [shine2-test-plan.md](shine2-test-plan.md). Observed by the user; "no reply" means
+the write was acknowledged and no notification followed, which is normal for these.
+
+- **A2** `01 0a` → `03 0a 00 48 00 04 00 f4 01` (interval 72 × 1.25 ms, latency 4,
+  timeout 500 × 10 ms [I]). **A3** `01 03 07 02` → `03 03 07 02 00 00 00 1e 0a`
+  (no licence, 0 trials used, timeout 30, 10 trials [I]).
+- **A4** hardware log get `0x0010`: `02 10 00 00`, then over 240 packets (more than the
+  2048 bytes requested) and no end; times out. Not needed.
+- **A5** event stream `0x8E00`: packets `[seq] e0 [counter] [type]`. Each tap gives
+  type `13`; a triple tap gives three `13` then `15`. Packets `[seq] ff 0n` also
+  appear. Each event is resent about every 270 ms until the stream is aborted
+  (an acknowledgement is expected; not known). Abort `07 00 8e` works.
+- **Erase** removes the **newest** file (the file left after erasing 130 → 1 is
+  byte-identical to the oldest). Recording resumed after the erase (memory had been full).
+- **Double tap** on the tracker: lights at 12, 3, 6 and 9, then the time. **Triple tap:** a circle.
+- **C1/C2** `02 f1 05` blue chase around the ring that runs until `02 f1 07`, which stops it.
+- **C3** `02 0b 01 n`, all white: 11 three rapid spins; 12 two flashes, two LEDs on,
+  one off all round; 13 two neighbouring dots; 14 three dots in a row; 15, 16, 20 one
+  chase round. **17, 18, 21 drop the link** about 5 s after the write (17 also stops a
+  running chase; the clock is unaffected, no reboot). 19 and 22 not tried.
+- **D** `02 0e 04 [seq] [repeats] [gap u16 ms] [colour]` always lights **the same third
+  of the ring**. Colour 0 blue, 1 yellow, 2 orange, 3 purple, 4 green, 5 pink (as in
+  the app); 6 faint blue, 7 faint yellow, 8 faint pink; 9 to 11 nothing. Sequence:
+  0 blink, 1 long glow, 2 medium blink, 3 quick fade in and out; 4 to 6 look like 0.
+  Repeats and gap work (4 × 500 ms gave four blinks). No red and no full-ring colour
+  command has been found.
+- **E** `02 0f 05 [pattern] [repeats] [gap u16 ms]`: 0 single buzz, 1 long buzz,
+  2 softer chained buzz, 3 very short buzz. Repeats and gap work (3 × pattern 3,
+  500 ms: an on-off pulse).
+- **F** after `02 07 0f 01 00 01 03 00 01 03` and `02 07 0f 03 00 00 18 00`: call
+  `02 07 0f 04` → green third and 5 buzzes, the green carrying on about 10 more; text
+  `02 07 0f 05` → blue third and three quick high-frequency buzzes.
+- **G** `02 07 0e 02 80 01 01 HH MM` + `02 07 0e 05 00 00 03 01 00 01`: fired at the
+  minute set (local time), strong buzzing, shows the time. Cleared with `02 07 0e 01`.
+- **H** move reminder `02 03 03 01 01 00 03 01 sh sm eh em N`: N is minutes still and
+  **any value works** (2 tested; the app offered only 20 to 120). Nudge: a buzz and
+  two **red** flares up each side, so the LEDs can show red, though `02 0e 04` can't
+  select it. Off: `02 03 03 01 00 00 03 01 00 00 00 00 00`.
+- **B** all read back as written and were restored: clock (set and confirmed by the
+  app's sync; 10:10 test shown correctly), goal `02 05`, points `02 06` (ring follows:
+  half goal = half ring in **red**; full goal = red ring then an **orange chase**),
+  clock display `02 07 02 00` (double tap then shows progress only), triple tap
+  `02 07 03 00` (triple tap then does nothing), tagging `02 07 09`. So the existing
+  `WatchSettings` writes are valid on the Shine 2.
+- **I** `02 03 06 01` (running): the triple-tap animation becomes a red chase of about
+  8 lights instead of the usual circle. Reset to `02 03 06 04` (walking); the previous
+  value can't be read.
+- Every command in the plan was tried except 19 and 22 (skipped after 17, 18 and 21)
+  and G3, G5 (daily alarm, smart window). No reboot or clock loss at any point.
+
 ## 11. Not determined
 - Advertised name, company id, real firmware version and file format of the user's unit.
 - Meaning of alarm bytes 4, 5, 8, 9 and of the third pattern id; the range of LED, vibration and sound ids.

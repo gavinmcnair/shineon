@@ -152,6 +152,15 @@ public final class ShineDatabase: @unchecked Sendable {
         return repaired
     }
 
+    /// Whether every file stored from this tracker could be read. One that couldn't is
+    /// kept only as raw bytes, so the tracker's copy must not be erased.
+    public func allFilesReadable(serial: String) throws -> Bool {
+        try run("SELECT data FROM raw_files WHERE serial = ?", [.text(serial)]).allSatisfy { row in
+            guard case .blob(let data) = row[0] else { return false }
+            return (try? ActivityFile(data: data)) != nil
+        }
+    }
+
     /// Records that a file was written while the tracker's clock was wrong by a
     /// known amount, as after a battery change.
     public func setClockOffset(_ seconds: TimeInterval, for data: Data, serial: String) throws {

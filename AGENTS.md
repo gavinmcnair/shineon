@@ -69,10 +69,10 @@ Then ask the user to turn on **Settings > Open at login** in the panel.
   is a different problem; ask the user for its exact wording.
 
 ## Agent Workflow Instructions
-- A Shine 2 is untested. Before first contact read `docs/shine2-notes.md`: quit the menu
-  bar app, run `shined discover` first, and keep `DeviceSupport.isTested` false for it
-  until a download and the file format have been verified. Never send reset, OTA or
-  erase commands to it exploratively.
+- A Shine 2 must be paired with macOS and is then reached by its stored identifier, not
+  by scanning (`connectedShines`, `shined --id`). Its format 0x13 is verified; read
+  `docs/shine2-notes.md` before adding anything else for it. Never send reset, OTA or
+  licence commands, and erase only through the guarded sync path.
 - Before modifying BLE command payloads, verify the target device's discovered Service and Characteristic UUIDs from the user's hardware logs, as Shine 1 and Shine 2 firmware revisions may differ.
 - Provide copy-pasteable Swift code with clear instructions for running via Xcode (`Command Line Tool` or `macOS App`) or `swift build`.
 - Never store or transmit user health/step data to external servers; keep all synced logs local (e.g., JSON or CSV on disk).

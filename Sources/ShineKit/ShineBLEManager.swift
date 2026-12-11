@@ -85,6 +85,11 @@ public final class ShineBLEManager: NSObject, @unchecked Sendable {
         queue.sync { central.retrievePeripherals(withIdentifiers: [id]).first }
     }
 
+    /// Trackers offering the Misfit service that macOS holds connected (paired ones).
+    public func systemConnected() -> [CBPeripheral] {
+        queue.sync { central.retrieveConnectedPeripherals(withServices: [ShineUUID.service]) }
+    }
+
     /// macOS listens hard for only about six seconds after a connect request, then
     /// drops to a slow background mode. Several short requests therefore connect far
     /// sooner than one long one. The default timeout is one such request.

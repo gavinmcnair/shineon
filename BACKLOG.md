@@ -5,8 +5,10 @@ guesses to be tuned against real nights and days.
 
 ## Bugs
 
-- **Sync icon doesn't spin for tap-started syncs.** A sync begun by tapping the tracker
-  (not the Sync button) runs, sometimes for minutes, with no spinner.
+- **Sync icon doesn't spin for tap-started syncs.** Reported for long syncs. On 11 Dec
+  menu bar captures showed it spinning for automatic syncs and for clicked syncs with
+  the panel open. Part of the report was the Shine 2's "syncing" chase running on after
+  the sync (now stopped at the end of each sync). Recheck during a long sync.
 - **Recordings from a reset clock.** A tracker that lost power restarts its clock at
   2013-03-20 and records from there until it is next set. If that happened on an
   earlier battery, nothing can re-date it later. One second Shine 1 brought back about
@@ -27,9 +29,9 @@ guesses to be tuned against real nights and days.
 
 - **Firmware `0.0.50r`** (second Shine 1): download, clock and erase work. Goal, clock
   display and triple-tap writes are untested on it.
-- **Shine 2.** The user has one to find. Follow `docs/shine2-notes.md`: quit the app,
-  `shined discover` first, no reset, OTA or exploratory erase. Retry light patterns and
-  colours on it.
+- **Shine 2.** Download and format 0x13 verified (130 files). Still to watch on it:
+  settings writes, which file erase removes, light patterns and colours (`02 0e 04`
+  colours 0-5), vibration, alarm and move reminder. No reset, OTA or licence commands.
 - **Triple taps for sleep.** The bedtime and wake-up tap flow has not been tried on a
   real night (triple tap must be enabled for the tracker in Settings).
 

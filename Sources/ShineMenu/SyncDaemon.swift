@@ -50,6 +50,8 @@ final class SyncDaemon: ObservableObject {
     /// request lapses if the tracker doesn't turn up soon.
     var animateUntil: [String: Date] = [:]
     var observers: [NSObjectProtocol] = []
+    /// Paired trackers already asked for their serial while adding.
+    var checkedConnected: Set<UUID> = []
 
     init(live: Bool = true) {
         try? Log.shared.open(ShineDatabase.dataDirectory.appendingPathComponent("logs/menu.log"))
@@ -98,6 +100,7 @@ final class SyncDaemon: ObservableObject {
     func setAdding(_ value: Bool) {
         adding = value
         candidates = []
+        checkedConnected = []
         manager.cancelScan()
     }
 
@@ -107,6 +110,8 @@ final class SyncDaemon: ObservableObject {
         let record = DeviceRecord(serial: serial)
         devices.append(record)
         persist(record)
+        // A paired Shine 2 never advertises, so it can only be reached this way.
+        store { try $0.setPeripheralID(sighting.id, serial: serial) }
         setAdding(false)
     }
 
@@ -176,7 +181,7 @@ final class SyncDaemon: ObservableObject {
                     // Overnight, only what was asked for.
                     return !quiet || owedSync.contains(serial)
                         || (animateUntil[serial] ?? .distantPast) > now
-                        || (settings(serial).pending && DeviceSupport.isTested(serial: serial))
+                        || (needsWrite(serial))
                 }
                 if adding {
                     activity = "Looking for new Shines"
@@ -223,6 +228,13 @@ final class SyncDaemon: ObservableObject {
 
     func lookForNew() async throws {
         let registered = Set(devices.map(\.serial))
+        // Paired trackers stay connected to the Mac and don't advertise.
+        let known = Set(devices.compactMap { (try? database?.peripheralID(serial: $0.serial)) ?? nil })
+        let paired = await manager.connectedShines(skipping: known.union(checkedConnected))
+        checkedConnected.formUnion(manager.systemConnected().map(\.identifier))
+        for sighting in paired where !registered.contains(sighting.serial ?? "") {
+            found(sighting)
+        }
         _ = try await manager.scanForShine(timeout: scanWindow) { [weak self] sighting in
             if let serial = sighting.serial, !registered.contains(serial) {
                 Task { @MainActor [weak self] in self?.found(sighting) }
@@ -292,7 +304,7 @@ final class SyncDaemon: ObservableObject {
             if generation == requests {
                 // A setting changed during this sync is still waiting, so don't rest long.
                 notBefore[serial] = Date().addingTimeInterval(
-                    settings(serial).pending && DeviceSupport.isTested(serial: serial)
+                    needsWrite(serial)
                         ? retryInterval : restInterval)
             } else {
                 notBefore[serial] = nil // asked for again while this one ran
@@ -410,7 +422,14 @@ final class SyncDaemon: ObservableObject {
     var tapMeans: ActivityKind { (try? database?.tapMeans()) ?? .run }
 
     func setTapMeans(_ kind: ActivityKind) {
-        store { try $0.setTapMeans(kind) }
+        store { database in
+            try database.setTapMeans(kind)
+            // A Shine 2 is told too, which changes its triple-tap light.
+            for serial in devices.map(\.serial) where DeviceSupport.hasAlarm(serial: serial) {
+                try database.markShine2Pending(serial: serial)
+                notBefore[serial] = nil
+            }
+        }
         objectWillChange.send()
     }
 

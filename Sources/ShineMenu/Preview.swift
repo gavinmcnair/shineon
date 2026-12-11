@@ -28,6 +28,15 @@ enum Preview {
                     await draw(PanelView(daemon: daemon, period: period), .aqua,
                          to: folder.appendingPathComponent("graph-\(period.rawValue).png"))
                 }
+                var alarm = ShineAlarm(), move = MoveReminder()
+                alarm.enabled = true
+                alarm.window = 20
+                move.enabled = true
+                for (suffix, sample) in [("off", nil), ("on", (alarm, move))] {
+                    await draw(Shine2Card(daemon: daemon, serial: "S2PREVIEW", sample: sample)
+                        .padding(14).frame(width: 330), .darkAqua,
+                        to: folder.appendingPathComponent("shine2-\(suffix).png"))
+                }
                 await draw(PanelView(daemon: daemon, editingGoal: true), .darkAqua,
                      to: folder.appendingPathComponent("goal.png"))
                 for (index, icon) in [ShineIcon.menuBar, ShineIcon.spinning[3]].enumerated() {

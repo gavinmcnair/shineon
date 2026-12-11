@@ -20,6 +20,10 @@ usage: shined discover|sync|time|lights|radio|erase [--count n] [--set HH:MM] [-
   --timeout  how long to wait for it to advertise (default 120)
   --all      also log every other advertising device, for troubleshooting
   --serial   only use a tracker whose serial starts with this, e.g. S2
+  try CMD... hardware test: send each command (hex, e.g. "02 0e 04 00 01 01 00 00"),
+             logging every reply for 3 s. Only commands in docs/shine2-test-plan.md
+             are allowed. Words: hwlog (read the hardware log), events (20 s of taps)
+  --files    with inspect: download every file, not just the first (still no erase)
   --id       use the tracker with this Bluetooth identifier without scanning, for one
              that macOS holds connected (a paired Shine 2) and so does not advertise
 """
@@ -71,6 +75,25 @@ if arguments.first == "report" {
     }
 }
 
+// Reads activity files saved on disk, to check the parser without a tracker.
+if arguments.first == "parse" {
+    var failed = false
+    for path in arguments.dropFirst() {
+        do {
+            let file = try ActivityFile(data: try Data(contentsOf: URL(fileURLWithPath: path)))
+            let m = file.minutes
+            print("\(path): \(m.count) minutes from \(m.first?.start.description ?? "-") "
+                + "to \(m.last?.start.description ?? "-"), steps \(m.reduce(0) { $0 + $1.steps })"
+                + ", points \(m.reduce(0) { $0 + $1.points }), triple taps "
+                + "\(m.filter(\.tripleTap).count), still \(m.filter { $0.variance <= 50 }.count)")
+        } catch {
+            print("\(path): FAILED \(error)")
+            failed = true
+        }
+    }
+    exit(failed ? 1 : 0)
+}
+
 // Export needs only the database, not the radio.
 if arguments.first == "export" {
     guard arguments.count == 2 else {
@@ -93,7 +116,7 @@ if arguments.first == "export" {
         exit(1)
     }
 }
-guard let mode = arguments.first, ["discover", "inspect", "sync", "time", "erase", "lights", "radio"].contains(mode) else {
+guard let mode = arguments.first, ["discover", "inspect", "sync", "time", "erase", "lights", "radio", "try"].contains(mode) else {
     print(usage)
     exit(2)
 }
@@ -105,6 +128,19 @@ var serialPrefix: String?
 var knownID: UUID?
 var testTime: Date?
 var eraseLimit = 1
+var allFiles = false
+// For try: each argument is one command in hex ("02 0e 04 ..." or "020e04..."), or
+// one of the words hwlog and events.
+var trials: [String] = []
+if mode == "try" {
+    while let next = arguments.first, !next.hasPrefix("--") {
+        trials.append(arguments.removeFirst())
+    }
+    guard !trials.isEmpty else {
+        print(usage)
+        exit(2)
+    }
+}
 while !arguments.isEmpty {
     switch arguments.removeFirst() {
     case "--timeout":
@@ -146,6 +182,12 @@ while !arguments.isEmpty {
         knownID = id
     case "--all":
         logAll = true
+    case "--files":
+        guard mode == "inspect" else {
+            print(usage)
+            exit(2)
+        }
+        allFiles = true
     default:
         print(usage)
         exit(2)
@@ -261,6 +303,8 @@ Task {
                 }
             } else if mode == "inspect" {
                 try await inspect(manager, peripheral)
+            } else if mode == "try" {
+                try await runTrials(manager, peripheral)
             } else {
                 try await manager.dumpGATT(of: peripheral)
             }
@@ -303,6 +347,16 @@ func inspect(_ manager: ShineBLEManager, _ peripheral: CBPeripheral) async throw
     let count = try await session.fileCount()
     log("FILES \(count) waiting")
     guard count > 0 else { return }
+    if allFiles {
+        let folder = logURL.deletingPathExtension().appendingPathExtension("files")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        for index in 0..<count {
+            let data = try await session.activityFile(index)
+            try data.write(to: folder.appendingPathComponent(String(format: "file%03d.bin", index)))
+            log("FILE \(index + 1) of \(count): \(data.count) bytes")
+        }
+        log("Saved all files to \(folder.path)")
+    }
     let file = try await session.activityFile(0)
     let saved = logURL.deletingPathExtension().appendingPathExtension("file0.bin")
     try file.write(to: saved)
@@ -324,5 +378,57 @@ func inspect(_ manager: ShineBLEManager, _ peripheral: CBPeripheral) async throw
         log("FILE 0 parses as a known format: \(parsed.minutes.count) minutes, \(steps) steps")
     } else {
         log("FILE 0 is not a format this app reads yet")
+    }
+}
+
+func runTrials(_ manager: ShineBLEManager, _ peripheral: CBPeripheral) async throws {
+    /// Commands from docs/shine2-test-plan.md, by prefix. Anything else is refused, so a
+    /// typo can't become a reset or firmware command.
+    let allowedCommands: [[UInt8]] = [
+        [0x01, 0x04], [0x01, 0x05], [0x01, 0x06], [0x01, 0x07, 0x02], [0x01, 0x07, 0x03],
+        [0x01, 0x07, 0x09], [0x01, 0x08], [0x01, 0x0a], [0x01, 0x0b, 0xff],
+        [0x01, 0x03, 0x07, 0x02],
+        [0x02, 0x05], [0x02, 0x06], [0x02, 0x07, 0x02], [0x02, 0x07, 0x03], [0x02, 0x07, 0x09],
+        [0x02, 0xf1, 0x05], [0x02, 0xf1, 0x07], [0x02, 0x0b, 0x01], [0x02, 0x0b, 0x02],
+        [0x02, 0x0e, 0x04], [0x02, 0x0f, 0x05],
+        [0x02, 0x07, 0x0f, 0x01], [0x02, 0x07, 0x0f, 0x03], [0x02, 0x07, 0x0f, 0x04],
+        [0x02, 0x07, 0x0f, 0x05],
+        [0x02, 0x07, 0x0e, 0x01], [0x02, 0x07, 0x0e, 0x02], [0x02, 0x07, 0x0e, 0x05],
+        [0x02, 0x03, 0x03, 0x01], [0x02, 0x03, 0x06],
+    ]
+    let session = try await ShineSession.open(manager, peripheral)
+    for trial in trials {
+        switch trial {
+        case "hwlog":
+            let data = try await session.hardwareLog()
+            let saved = logURL.deletingPathExtension().appendingPathExtension("hwlog.bin")
+            try data.write(to: saved)
+            log("HWLOG \(data.count) bytes saved to \(saved.path)")
+            log("HWLOG text: \(String(decoding: data.filter { $0 >= 0x20 && $0 < 0x7f || $0 == 0x0a }, as: UTF8.self).prefix(600))")
+        case "events":
+            log("EVENTS: tap the tracker now, for 20 s")
+            for (uuid, value) in try await session.streamEvents(for: 20) {
+                log("EVENT \(uuid.uuidString.prefix(8)) \(value.hex)")
+            }
+        default:
+            let hex = trial.filter { !$0.isWhitespace }
+            var bytes: [UInt8] = []
+            var at = hex.startIndex
+            while at < hex.endIndex, let end = hex.index(at, offsetBy: 2, limitedBy: hex.endIndex),
+                  let byte = UInt8(hex[at..<end], radix: 16) {
+                bytes.append(byte)
+                at = end
+            }
+            guard at == hex.endIndex, !bytes.isEmpty else {
+                throw ProtocolError.unexpectedReply("not hex: \(trial)")
+            }
+            guard allowedCommands.contains(where: { bytes.starts(with: $0) }) else {
+                throw ProtocolError.unexpectedReply("not in the test plan: \(Data(bytes).hex)")
+            }
+            log("SEND \(Data(bytes).hex)")
+            let heard = try await session.exchange(Data(bytes), listen: 3)
+            if heard.isEmpty { log("  no reply") }
+            for (uuid, value) in heard { log("  REPLY \(uuid.uuidString.prefix(8)) \(value.hex)") }
+        }
     }
 }

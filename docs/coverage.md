@@ -59,4 +59,4 @@ alerts, buttons, heart rate, GPS).
 ## Not yet proven on hardware
 
 Sleep, activity and distance results have not been compared with the official app's.
-A Shine 2 has not been tried at all; see [shine2-notes.md](shine2-notes.md).
+A Shine 2 (firmware S21.1.15r) has been read: 130 files in format 0x13, all parsed and continuous. Its settings writes and erase order are still to be watched; see [shine2-notes.md](shine2-notes.md).

@@ -62,10 +62,14 @@ public struct ActivityFile: Equatable, Sendable {
         let end = b.count - 4
         guard crc32(b[0..<end]) == b.u32(end) else { throw Failure.badCRC }
         let format = Int(b.u16(2))
-        guard format == 0x11 || format == 0x12 else { throw Failure.unknownFormat(format) }
+        guard [0x11, 0x12, 0x13].contains(format) else { throw Failure.unknownFormat(format) }
 
         start = Date(timeIntervalSince1970: Double(b.u32(8)) + Double(b.u16(12)) / 1000)
         offsetMinutes = Int(Int16(bitPattern: b.u16(14)))
+        if format == 0x13 {
+            self.minutes = try Self.format13(b, start: start, end: end)
+            return
+        }
 
         var minutes: [ActivityMinute] = []
         var time = start
@@ -112,5 +116,62 @@ public struct ActivityFile: Equatable, Sendable {
             i += length
         }
         self.minutes = minutes
+    }
+
+    /// Format 0x13, written by the Shine 2. After the common header:
+    /// [16]=u16 and [18]=u8 (unused), [19]=N, then N pairs (record type, payload
+    /// length) for the types 200 and above that this file uses. Records follow from
+    /// 20 + 2N. A type below 200 is a two-byte minute, read as in 0x12; any other
+    /// record is its type byte plus the listed payload (none if unlisted). A record
+    /// followed by type 253 was withdrawn, and both are skipped. Only minutes move
+    /// the clock: there are no gap or clock-change records here.
+    static func format13(_ b: [UInt8], start: Date, end: Int) throws -> [ActivityMinute] {
+        guard end >= 20 else { throw Failure.tooShort }
+        let pairs = Int(b[19])
+        var payload = [Int](repeating: 0, count: 256)
+        guard 20 + 2 * pairs <= end else { throw Failure.badRecord(offset: 19) }
+        for p in 0..<pairs {
+            payload[Int(b[20 + 2 * p])] = Int(b[21 + 2 * p])
+        }
+        func length(at i: Int) -> Int { b[i] < 200 ? 2 : 1 + payload[Int(b[i])] }
+
+        var minutes: [ActivityMinute] = []
+        var time = start
+        var tapped = false
+        var i = 20 + 2 * pairs
+        while i < end {
+            let type = b[i], size = length(at: i)
+            guard i + size <= end else { throw Failure.badRecord(offset: i) }
+            if i + size < end, b[i + size] == 253, type != 253 {
+                i += size + length(at: i + size) // withdrawn
+                continue
+            }
+            switch type {
+            case 0..<200: // one minute
+                let b1 = b[i + 1]
+                if type & 1 == 1 {
+                    minutes.append(ActivityMinute(
+                        start: time, steps: Int(type & 0x0e), points: Int(b1 & 0x03),
+                        variance: Int(b1 >> 2) + (Int(type >> 4) << 6), tripleTap: tapped))
+                } else {
+                    minutes.append(ActivityMinute(
+                        start: time, steps: Int(type), points: Int(b1), tripleTap: tapped))
+                }
+                tapped = false
+                time += 60
+            case 215: // triple tap
+                tapped = true
+            case 220 where size >= 5: // minute with wide counters: steps, points
+                minutes.append(ActivityMinute(
+                    start: time, steps: Int(b.u16(i + size - 4)),
+                    points: Int(b.u16(i + size - 2)), tripleTap: tapped))
+                tapped = false
+                time += 60
+            default:
+                break // taps, markers, swim laps and events
+            }
+            i += size
+        }
+        return minutes
     }
 }

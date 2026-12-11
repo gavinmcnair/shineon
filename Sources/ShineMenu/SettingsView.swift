@@ -138,14 +138,16 @@ struct SettingsView: View {
         if daemon.adding {
             HStack {
                 ProgressView().controlSize(.small)
-                Text(daemon.candidates.isEmpty ? "Tap the new Shine near this Mac" : "Found:")
+                Text(daemon.candidates.isEmpty ? "Tap the new Shine near this Mac. A Shine 2 must first be paired in Bluetooth settings." : "Found:")
                     .font(.callout)
                 Spacer()
                 Button("Cancel") { daemon.setAdding(false) }.controlSize(.small)
             }
             ForEach(daemon.candidates) { sighting in
                 HStack {
-                    Text("\(sighting.serial ?? "?")  (\(sighting.rssi) dBm)").font(.callout)
+                    Text("\(sighting.serial ?? "?")  "
+                         + (sighting.rssi == 0 ? "(paired)" : "(\(sighting.rssi) dBm)"))
+                        .font(.callout)
                     Spacer()
                     Button("Register") { daemon.register(sighting) }.controlSize(.small)
                 }
@@ -186,6 +188,9 @@ struct AboutView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             WatchSettingsCard(daemon: daemon, serial: device.serial)
+            if DeviceSupport.hasAlarm(serial: device.serial) {
+                Shine2Card(daemon: daemon, serial: device.serial)
+            }
 
             VStack(spacing: 6) {
                 InfoRow("Serial", device.serial)
